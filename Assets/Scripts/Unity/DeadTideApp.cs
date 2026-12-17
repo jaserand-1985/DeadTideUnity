@@ -59,7 +59,7 @@ namespace DeadTide.Unity
             _cameraDirector.Initialize(ViewCamera);
             _vfx.Initialize(_crowds);
             _audio.Initialize();
-            _hud.Initialize(this);
+            _hud.Initialize(this, ViewCamera);
 
             ApplyGraphicsTier(_save.GraphicsTier);
             ShowMenuPreview();
@@ -76,17 +76,29 @@ namespace DeadTide.Unity
             HandleUtilityKeys();
             float dt = _paused ? 0f : Time.deltaTime;
 
-            if (dt > 0f && _sim.Phase != GamePhase.Menu)
+            if (_sim.Phase == GamePhase.Menu)
+            {
+                _sim.StepMenuShowcase(dt);
+            }
+            else if (dt > 0f)
             {
                 InputSnapshot input = GatherInput();
                 _sim.Step(dt, input);
 
                 for (int i = 0; i < _sim.Events.Count; i++)
                 {
-                    if (_sim.Events[i].Type == SimEventType.BannerNotice)
+                    var ev = _sim.Events[i];
+                    if (ev.Type == SimEventType.BannerNotice)
                     {
-                        var ev = _sim.Events[i];
                         _hud.ShowBanner(ev.Text, ev.SubText, ToColor(ev.Color));
+                    }
+                    else if (ev.Type == SimEventType.FloatingText)
+                    {
+                        _hud.SpawnFloatingText(ToUnity(ev.Position), ev.Text, ToColor(ev.Color), 1.0f);
+                    }
+                    else if (ev.Type == SimEventType.ComboNotice)
+                    {
+                        _hud.SpawnFloatingText(ToUnity(ev.Position), ev.Text, ToColor(ev.Color), 1.45f);
                     }
                 }
             }
@@ -105,6 +117,7 @@ namespace DeadTide.Unity
             Time.timeScale = 1f;
             _vfx.ClearAll();
             _gatesAndCrates.ClearAll();
+            _hud.ClearPopups();
             _sim.StartLevel(_save, _save.ActiveLevel, _save.SelectedMode);
             _world.ApplyLevelEnvironment(_sim);
             SaveDisk();
@@ -202,6 +215,7 @@ namespace DeadTide.Unity
         {
             _vfx.ClearAll();
             _gatesAndCrates.ClearAll();
+            _hud.ClearPopups();
             _sim.EnterMenuPreview(_save);
             _world.ApplyLevelEnvironment(_sim);
         }

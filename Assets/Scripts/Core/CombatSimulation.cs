@@ -178,11 +178,24 @@ namespace DeadTide.Core
         public float Elapsed;
     }
 
+    public sealed class BarrelState
+    {
+        public int Id;
+        public float X;
+        public float Z;
+        public float Hp;
+        public float MaxHp;
+        public float Radius = 0.68f;
+        public float FlashTimer;
+        public bool Dead;
+        public float DetonateDelay = -1f;
+    }
+
     public sealed class CombatSimulation
     {
-        public const int MaxSoldiers = 140;
-        public const int MaxZombies = 320;
-        public const int MaxBullets = 560;
+        public const int MaxSoldiers = 240;
+        public const int MaxZombies = 750;
+        public const int MaxBullets = 1200;
         public const float StandSquadZ = 180f;
 
         private static readonly ColorRgb[] SoldierColors =
@@ -235,6 +248,10 @@ namespace DeadTide.Core
         public int Kills { get; private set; }
         public int CoinsEarnedThisRun { get; private set; }
         public int SoldiersLostThisRun { get; private set; }
+        public int KillCombo { get; private set; }
+        public float ComboTimer { get; private set; }
+        public int PeakSquadCount { get; private set; }
+        public int PeakLiveZombies { get; private set; }
         public float IntroTimer { get; private set; }
         public float FinisherTimer { get; private set; }
         public float StompCooldown { get; private set; }
@@ -248,6 +265,7 @@ namespace DeadTide.Core
         public readonly List<ZombieState> Zombies = new List<ZombieState>();
         public readonly List<GateState> Gates = new List<GateState>();
         public readonly List<CrateState> Crates = new List<CrateState>();
+        public readonly List<BarrelState> Barrels = new List<BarrelState>();
         public readonly List<TokenState> Tokens = new List<TokenState>();
         public readonly List<ProjectileState> Projectiles = new List<ProjectileState>();
         public readonly List<HordeTrigger> Hordes = new List<HordeTrigger>();
@@ -264,6 +282,7 @@ namespace DeadTide.Core
         private int _armoryCounter;
         private int _supplyCounter;
         private int _shotCounter;
+        private int _fireRoundRobin;
         private float _airstrikeTimer;
         private float _airstrikeNextZ;
         private float _magnetCooldown;
@@ -298,6 +317,125 @@ namespace DeadTide.Core
         {
             StartLevel(save, save != null ? save.ActiveLevel : 1, GameMode.Run);
             Phase = GamePhase.Menu;
+            if (Save.SelectedMap == "auto")
+            {
+                CurrentMap = GameCatalog.Maps[0];
+                CurrentMood = GameCatalog.Moods[(int)CurrentMap.DefaultMood];
+            }
+
+            // Stage iconic sunlit bridge diorama (matching reference spectacle)
+            Soldiers.Clear();
+            Zombies.Clear();
+            Gates.Clear();
+            Crates.Clear();
+            Barrels.Clear();
+            Tokens.Clear();
+            Projectiles.Clear();
+            Hordes.Clear();
+            Events.Clear();
+
+            SquadX = 0f;
+            TargetX = 0f;
+            SquadZ = 18f;
+            SquadVelocity = SquadSpeed;
+            ActiveWeapon = WeaponId.Rifle;
+
+            for (int i = 0; i < 24; i++) AddSoldier(true);
+            LayoutSquad(true);
+
+            var g = new GateState
+            {
+                Id = _nextId++,
+                Z = 34f,
+                Left = new GatePanelState { Kind = GateKind.Add, Value = 24, CenterX = -GameCatalog.RoadHalfWidth * 0.5f },
+                Right = new GatePanelState { Kind = GateKind.Add, Value = -18, CenterX = GameCatalog.RoadHalfWidth * 0.5f },
+                HitsPerValue = 2f
+            };
+            Gates.Add(g);
+
+            Barrels.Add(new BarrelState { Id = _nextId++, X = -2.2f, Z = 42f, Hp = 8f, MaxHp = 8f });
+            Barrels.Add(new BarrelState { Id = _nextId++, X = 2.4f, Z = 43.5f, Hp = 8f, MaxHp = 8f });
+
+            Crates.Add(new CrateState
+            {
+                Id = _nextId++,
+                X = 3.2f,
+                Y = 0.65f,
+                Z = 39f,
+                Size = 1.35f,
+                Loot = PowerUpId.WeaponRocket,
+                Hp = 12f,
+                MaxHp = 12f,
+                IsSmartResolved = true
+            });
+
+            // Towering Magma Titan + 130-zombie horde surging across the bridge
+            BossDef titan = GameCatalog.Bosses[12];
+            Zombies.Add(new ZombieState
+            {
+                Id = _nextId++,
+                Kind = ZombieKind.Boss,
+                ModelName = titan.ModelName,
+                X = -2.2f,
+                Y = 0f,
+                Z = 56f,
+                Scale = 4.9f,
+                Hp = 5000f,
+                MaxHp = 5000f,
+                BaseSpeed = 0f,
+                BossDef = titan,
+                Enraged = false,
+                HasFinishedOpeningRoar = true,
+                TintColor = ColorRgb.FromHex("#ff5a1f")
+            });
+
+            for (int i = 0; i < 130; i++)
+            {
+                float zx = Rand(-GameCatalog.RoadHalfWidth + 0.65f, GameCatalog.RoadHalfWidth - 0.65f);
+                float zz = Rand(46f, 68f);
+                bool brute = i % 26 == 13;
+                Zombies.Add(new ZombieState
+                {
+                    Id = _nextId++,
+                    Kind = brute ? ZombieKind.Brute : ZombieKind.Walker,
+                    ModelName = brute
+                        ? GameCatalog.BruteModels[i % GameCatalog.BruteModels.Length]
+                        : GameCatalog.WalkerModels[i % GameCatalog.WalkerModels.Length],
+                    X = zx,
+                    Y = 0f,
+                    Z = zz,
+                    Scale = brute ? 1.75f : Rand(0.94f, 1.08f),
+                    Hp = 10f,
+                    MaxHp = 10f,
+                    BaseSpeed = 1.6f,
+                    AnimPhase = Rand(0f, 6.28f),
+                    BitesRemaining = brute ? 3 : 1,
+                    TintColor = brute ? ColorRgb.FromHex("#3b2f45") : ShirtTints[i % ShirtTints.Length]
+                });
+            }
+
+            PeakSquadCount = Soldiers.Count;
+            PeakLiveZombies = Zombies.Count;
+        }
+
+        public void StepMenuShowcase(float dt)
+        {
+            if (Phase != GamePhase.Menu) return;
+            dt = Math.Clamp(dt, 0f, 0.05f);
+            TimeElapsed += dt;
+            for (int i = 0; i < Soldiers.Count; i++)
+            {
+                Soldiers[i].AnimPhase += dt * 9.5f;
+                Soldiers[i].PopScale = Math.Min(1f, Soldiers[i].PopScale + dt * 4f);
+            }
+            for (int i = 0; i < Zombies.Count; i++)
+            {
+                Zombies[i].AnimPhase += dt * 5.2f;
+            }
+            for (int i = 0; i < Tokens.Count; i++)
+            {
+                Tokens[i].Phase += dt;
+            }
         }
 
         public void StartLevel(SaveData save, int level, GameMode mode, int seed = 1985)
@@ -332,6 +470,8 @@ namespace DeadTide.Core
             Kills = 0;
             CoinsEarnedThisRun = 0;
             SoldiersLostThisRun = 0;
+            KillCombo = 0;
+            ComboTimer = 0f;
             IntroTimer = 0f;
             FinisherTimer = 0f;
             StompCooldown = 0.8f;
@@ -347,6 +487,7 @@ namespace DeadTide.Core
             _armoryCounter = 0;
             _supplyCounter = 0;
             _shotCounter = 0;
+            _fireRoundRobin = 0;
             _airstrikeTimer = 0f;
 
             ActivePowers.Clear();
@@ -354,6 +495,7 @@ namespace DeadTide.Core
             Zombies.Clear();
             Gates.Clear();
             Crates.Clear();
+            Barrels.Clear();
             Tokens.Clear();
             Projectiles.Clear();
             Hordes.Clear();
@@ -365,6 +507,8 @@ namespace DeadTide.Core
             int startCount = Save.StartingSoldiers + backup + (Mode == GameMode.LastStand ? 4 + Level : 0);
             for (int i = 0; i < startCount; i++) AddSoldier(true);
             LayoutSquad(true);
+            PeakSquadCount = Soldiers.Count;
+            PeakLiveZombies = 0;
 
             if (Mode == GameMode.LastStand)
             {
@@ -387,6 +531,12 @@ namespace DeadTide.Core
             if (Phase == GamePhase.Menu || Phase == GamePhase.Victory || Phase == GamePhase.Defeat) return;
             dt = Math.Clamp(dt, 0f, 0.05f);
             TimeElapsed += dt;
+
+            if (ComboTimer > 0f)
+            {
+                ComboTimer = Math.Max(0f, ComboTimer - dt);
+                if (ComboTimer == 0f) KillCombo = 0;
+            }
 
             // Update active power timers
             UpdatePowers(dt);
@@ -415,7 +565,7 @@ namespace DeadTide.Core
             }
 
             // Steering
-            float steerSpeed = PowerRemaining(PowerUpId.Adrenaline) > 0f ? 12.5f : 8.8f;
+            float steerSpeed = PowerRemaining(PowerUpId.Adrenaline) > 0f ? 13.5f : 9.6f;
             if (input.HasTargetX)
             {
                 TargetX = Math.Clamp(input.TargetX, -GameCatalog.SteerClamp, GameCatalog.SteerClamp);
@@ -451,7 +601,13 @@ namespace DeadTide.Core
             UpdateGates(dt);
             UpdateTokens(dt);
             UpdateCrates(dt);
+            UpdateBarrels(dt);
             UpdateZombies(dt);
+
+            if (Soldiers.Count > PeakSquadCount) PeakSquadCount = Soldiers.Count;
+            int liveZ = 0;
+            for (int i = 0; i < Zombies.Count; i++) if (!Zombies[i].IsDying) liveZ++;
+            if (liveZ > PeakLiveZombies) PeakLiveZombies = liveZ;
 
             if (Soldiers.Count <= 0 && Phase != GamePhase.Defeat)
             {
@@ -526,6 +682,7 @@ namespace DeadTide.Core
                             s.RemainingWalkers = s.WalkerCount;
                             s.RemainingBrutes = s.BruteCount;
                             s.Elapsed = 0f;
+                            SpawnBarrelsForSurge();
                             Emit(SimEventType.BannerNotice, new Vec3(SquadX, 0f, SquadZ),
                                 $"SURGE {CurrentSurgeIndex + 1}",
                                 CurrentSurgeIndex == Surges.Count - 1 ? "FINAL SURGE!" : $"{Surges.Count - CurrentSurgeIndex - 1} MORE AFTER THIS",
@@ -542,19 +699,20 @@ namespace DeadTide.Core
                     StandSurgeDef s = Surges[CurrentSurgeIndex];
                     s.Elapsed += dt;
                     SurgeSpawnAccum += dt;
-                    float spawnInterval = Math.Max(0.14f, s.Duration / Math.Max(1, s.WalkerCount));
+                    float spawnInterval = Math.Max(0.05f, s.Duration / Math.Max(1, s.WalkerCount));
                     while (SurgeSpawnAccum >= spawnInterval && (s.RemainingWalkers > 0 || s.RemainingBrutes > 0))
                     {
                         SurgeSpawnAccum -= spawnInterval;
                         if (s.RemainingWalkers > 0)
                         {
                             s.RemainingWalkers--;
-                            SpawnZombie(Rand(-2.7f, 2.7f), SquadZ + 36f + Rand(0f, 3f), ZombieKind.Walker, 0, 0f, 0f, true);
+                            SpawnZombie(Rand(-GameCatalog.RoadHalfWidth + 0.7f, GameCatalog.RoadHalfWidth - 0.7f),
+                                SquadZ + 36f + Rand(0f, 5f), ZombieKind.Walker, 0, 0f, 0f, true);
                         }
                         if (s.RemainingBrutes > 0 && s.Elapsed > s.Duration * 0.45f)
                         {
                             s.RemainingBrutes--;
-                            SpawnZombie(Rand(-2.1f, 2.1f), SquadZ + 38f, ZombieKind.Brute, 0, 0f, 0f, true);
+                            SpawnZombie(Rand(-3.2f, 3.2f), SquadZ + 38f, ZombieKind.Brute, 0, 0f, 0f, true);
                         }
                     }
 
@@ -565,7 +723,7 @@ namespace DeadTide.Core
                     }
                     TotalStandZombiesRemaining = alive + s.RemainingWalkers + s.RemainingBrutes;
 
-                    if (s.RemainingWalkers == 0 && s.RemainingBrutes == 0 && (alive <= Math.Max(3, s.WalkerCount / 6) || s.Elapsed > s.Duration + 10f))
+                    if (s.RemainingWalkers == 0 && s.RemainingBrutes == 0 && (alive <= Math.Max(5, s.WalkerCount / 6) || s.Elapsed > s.Duration + 10f))
                     {
                         InLull = true;
                         LullTimer = 1.6f;
@@ -599,6 +757,13 @@ namespace DeadTide.Core
             }
         }
 
+        private void SpawnBarrelsForSurge()
+        {
+            float hp = Math.Max(4f, Soldiers.Count * 0.28f);
+            Barrels.Add(new BarrelState { Id = _nextId++, X = -2.4f, Z = SquadZ + 22f, Hp = hp, MaxHp = hp });
+            Barrels.Add(new BarrelState { Id = _nextId++, X = 2.4f, Z = SquadZ + 23.5f, Hp = hp, MaxHp = hp });
+        }
+
         private void GenerateRunCourse()
         {
             float z = 34f;
@@ -611,13 +776,13 @@ namespace DeadTide.Core
 
             while (z < end)
             {
-                GatePanelState good = (estSquad < 14 && NextFloat() < 0.25f)
-                    ? new GatePanelState { Kind = GateKind.Multiply, Value = (estSquad < 6 && NextFloat() < 0.3f) ? 3 : 2 }
-                    : new GatePanelState { Kind = GateKind.Add, Value = (int)Math.Round(Rand(4f, 8f) + Level * 1.2f) };
+                GatePanelState good = (estSquad < 40 && NextFloat() < 0.34f)
+                    ? new GatePanelState { Kind = GateKind.Multiply, Value = (estSquad < 14 && NextFloat() < 0.35f) ? 3 : 2 }
+                    : new GatePanelState { Kind = GateKind.Add, Value = (int)Math.Round(Rand(10f, 18f) + Level * 1.4f) };
 
-                GatePanelState bad = (NextFloat() < 0.25f && estSquad > 6)
+                GatePanelState bad = (NextFloat() < 0.22f && estSquad > 12)
                     ? new GatePanelState { Kind = GateKind.Divide, Value = 2 }
-                    : new GatePanelState { Kind = GateKind.Add, Value = -(int)Math.Round(Rand(3f, 6f) + Level * 0.9f) };
+                    : new GatePanelState { Kind = GateKind.Add, Value = -(int)Math.Round(Rand(12f, 20f) + Level * 0.8f) };
 
                 bool goodLeft = NextFloat() < 0.5f;
                 var gate = new GateState
@@ -626,13 +791,13 @@ namespace DeadTide.Core
                     Z = z,
                     Left = goodLeft ? good : bad,
                     Right = goodLeft ? bad : good,
-                    HitsPerValue = Math.Max(2f, 2f + Level * 0.5f)
+                    HitsPerValue = Math.Max(1.6f, 1.8f + Level * 0.35f)
                 };
                 gate.Left.CenterX = -GameCatalog.RoadHalfWidth * 0.5f;
                 gate.Right.CenterX = GameCatalog.RoadHalfWidth * 0.5f;
                 Gates.Add(gate);
 
-                estSquad = Math.Min(MaxSoldiers, estSquad + (good.Kind == GateKind.Multiply ? estSquad : good.Value));
+                estSquad = Math.Min(MaxSoldiers, good.Kind == GateKind.Multiply ? estSquad * good.Value : estSquad + good.Value);
 
                 // Spawn power token or crate between gate and horde
                 if (slot % 2 == 1 && tokenPool.Count > 0)
@@ -641,7 +806,7 @@ namespace DeadTide.Core
                     Tokens.Add(new TokenState
                     {
                         Id = _nextId++,
-                        X = Rand(-2.6f, 2.6f),
+                        X = Rand(-3.6f, 3.6f),
                         Z = z + 11f,
                         Power = tok,
                         Phase = Rand(0f, 6.28f)
@@ -651,11 +816,11 @@ namespace DeadTide.Core
                 // Weapon / power crate
                 PowerUpId loot = slot == 0 && Level >= 2 ? PowerUpId.WeaponRocket :
                     (cratePool.Count > 0 ? cratePool[_rng.Next(cratePool.Count)] : PowerUpId.Reinforcements);
-                float crateHp = Math.Max(6f, (4f + estSquad * 0.55f) * (1f + Level * 0.1f));
+                float crateHp = Math.Max(6f, (4f + estSquad * 0.45f) * (1f + Level * 0.08f));
                 Crates.Add(new CrateState
                 {
                     Id = _nextId++,
-                    X = Rand(-2.6f, 2.6f),
+                    X = Rand(-3.6f, 3.6f),
                     Y = 0.625f,
                     Z = z + 16f,
                     Loot = loot,
@@ -666,11 +831,11 @@ namespace DeadTide.Core
                 // Roadside MEGA cache once per level from Level 2
                 if (slot == 2 && Level >= 2)
                 {
-                    float megaHp = Math.Max(16f, estSquad * Save.FireRatePerSoldier * 3.0f);
+                    float megaHp = Math.Max(16f, estSquad * Save.FireRatePerSoldier * 2.4f);
                     Crates.Add(new CrateState
                     {
                         Id = _nextId++,
-                        X = (NextFloat() < 0.5f ? -1f : 1f) * 3.0f,
+                        X = (NextFloat() < 0.5f ? -1f : 1f) * 3.8f,
                         Y = 0.85f,
                         Z = z + 21f,
                         Size = 1.7f,
@@ -682,15 +847,38 @@ namespace DeadTide.Core
                     });
                 }
 
+                // 2-3 explosive red fuel barrels in every horde zone
+                int barrelCount = NextFloat() < 0.45f ? 3 : 2;
+                float barrelHp = Math.Max(4f, estSquad * 0.28f);
+                for (int bi = 0; bi < barrelCount; bi++)
+                {
+                    float bx = barrelCount == 2
+                        ? (bi == 0 ? Rand(-3.8f, -1.0f) : Rand(1.0f, 3.8f))
+                        : -3.5f + bi * 3.5f + Rand(-0.4f, 0.4f);
+                    float bz = Rand(z + 21f, z + 27f);
+                    Barrels.Add(new BarrelState
+                    {
+                        Id = _nextId++,
+                        X = bx,
+                        Z = bz,
+                        Hp = barrelHp,
+                        MaxHp = barrelHp
+                    });
+                }
+
                 Hordes.Add(new HordeTrigger { TriggerZ = z + 25f });
                 z += Rand(42f, 52f);
                 slot++;
             }
 
-            // Guaranteed pre-boss rocket supply drop from Level 3
+            // Pre-boss explosive barrel pair + guaranteed rocket supply drop
+            float preBossHp = Math.Max(4f, estSquad * 0.28f);
+            Barrels.Add(new BarrelState { Id = _nextId++, X = -2.6f, Z = LevelLength - 22f, Hp = preBossHp, MaxHp = preBossHp });
+            Barrels.Add(new BarrelState { Id = _nextId++, X = 2.6f, Z = LevelLength - 22f, Hp = preBossHp, MaxHp = preBossHp });
+
             if (Level >= 3)
             {
-                float dropHp = Math.Max(8f, estSquad * 0.6f);
+                float dropHp = Math.Max(8f, estSquad * 0.5f);
                 Crates.Add(new CrateState
                 {
                     Id = _nextId++,
@@ -710,7 +898,7 @@ namespace DeadTide.Core
             int surgeCount = Math.Min(6, 3 + Level / 2);
             for (int k = 0; k < surgeCount; k++)
             {
-                int walkers = (int)Math.Round((14 + Level * 5) * (0.7f + k * 0.25f));
+                int walkers = (int)Math.Round((42 + Level * 12) * (0.75f + k * 0.25f));
                 int brutes = (Level >= 2 && k >= surgeCount - 2) ? 1 + Level / 3 : 0;
                 Surges.Add(new StandSurgeDef
                 {
@@ -751,15 +939,15 @@ namespace DeadTide.Core
                 else
                 {
                     loot = PowerUpId.StandPlus;
-                    bonus = 2 + idx / 2;
+                    bonus = 3 + idx / 2;
                 }
             }
 
-            float hp = Math.Max(10f, Soldiers.Count * Save.FireRatePerSoldier * 2.1f);
+            float hp = Math.Max(10f, Soldiers.Count * Save.FireRatePerSoldier * 1.8f);
             Crates.Add(new CrateState
             {
                 Id = _nextId++,
-                X = side * 3.45f,
+                X = side * 4.35f,
                 Y = 0.65f,
                 Z = SquadZ + 9.5f + slotIndex * 3.1f,
                 Size = 1.3f,
@@ -776,20 +964,24 @@ namespace DeadTide.Core
 
         private void SpawnHordeAt(float zCenter, int hordeIndex)
         {
-            float firstScale = hordeIndex == 0 ? 0.55f : hordeIndex == 1 ? 0.80f : 1f;
-            int want = Math.Max(4, (int)Math.Round((Soldiers.Count * Rand(0.9f, 1.15f) * (1.5f + Level * 0.12f) + Level * 2 + 4) * firstScale * (Level == 1 ? 0.75f : 1f)));
-            int clumpCount = want > 14 ? 3 : want > 7 ? 2 : 1;
+            float firstScale = hordeIndex == 0 ? 0.70f : hordeIndex == 1 ? 0.90f : 1f;
+            int want = Math.Max(36, (int)Math.Round((Soldiers.Count * Rand(2.2f, 3.1f) * (1.35f + Level * 0.08f) + 28 + Level * 6) * firstScale));
+            int avail = Math.Max(0, MaxZombies - 12 - Zombies.Count);
+            want = Math.Min(want, avail);
+            int clumpCount = want >= 60 ? 6 : want >= 36 ? 5 : 4;
+            float spanWidth = (GameCatalog.RoadHalfWidth - 0.6f) * 2f;
 
             for (int c = 0; c < clumpCount; c++)
             {
-                float cx = clumpCount == 1 ? Rand(-2f, 2f) : -2.6f + c * (5.2f / Math.Max(1, clumpCount - 1)) + Rand(-0.4f, 0.4f);
-                int count = want / clumpCount;
+                float cx = -(GameCatalog.RoadHalfWidth - 0.6f) + c * (spanWidth / Math.Max(1, clumpCount - 1)) + Rand(-0.35f, 0.35f);
+                int count = want / clumpCount + (c < (want % clumpCount) ? 1 : 0);
                 for (int i = 0; i < count; i++)
                 {
-                    if (Zombies.Count >= MaxZombies - 5) break;
-                    float ox = Rand(-1.2f, 1.2f);
-                    float oz = Rand(-2.2f, 2.4f);
-                    SpawnZombie(Math.Clamp(cx + ox, -4f, 4f), zCenter + oz, ZombieKind.Walker, c + 1, ox, cx, false);
+                    if (Zombies.Count >= MaxZombies - 8) break;
+                    float ox = Rand(-1.05f, 1.05f);
+                    float oz = Rand(-5.5f, 9.5f);
+                    float clampedX = Math.Clamp(cx + ox, -GameCatalog.RoadHalfWidth + 0.5f, GameCatalog.RoadHalfWidth - 0.5f);
+                    SpawnZombie(clampedX, zCenter + oz, ZombieKind.Walker, c + 1, ox, cx, false);
                 }
             }
 
@@ -798,7 +990,7 @@ namespace DeadTide.Core
                 int brutes = 1 + (Level >= 5 ? 1 : 0);
                 for (int b = 0; b < brutes; b++)
                 {
-                    SpawnZombie(Rand(-2.2f, 2.2f), zCenter + 1.5f + b * 2f, ZombieKind.Brute, 0, 0f, 0f, false);
+                    SpawnZombie(Rand(-3.2f, 3.2f), zCenter + 1.5f + b * 2f, ZombieKind.Brute, 0, 0f, 0f, false);
                 }
             }
         }
@@ -807,8 +999,8 @@ namespace DeadTide.Core
         {
             if (Zombies.Count >= MaxZombies) return;
             float hp = kind == ZombieKind.Brute
-                ? 14f + Level * 5f
-                : (4f + Level * 1.5f + Level * Level * 0.03f) * Math.Min(1f, 0.55f + Level * 0.15f);
+                ? 18f + Level * 6.5f
+                : (2.0f + Level * 0.85f + Level * Level * 0.02f) * Math.Min(1f, 0.55f + Level * 0.15f);
             float spd = kind == ZombieKind.Brute ? Rand(1.1f, 1.5f) : Rand(1.3f, 2.1f) + Level * 0.06f;
             float scale = kind == ZombieKind.Brute ? 1.75f : Rand(0.92f, 1.08f);
             string model = kind == ZombieKind.Brute
@@ -841,7 +1033,8 @@ namespace DeadTide.Core
         public void SpawnBoss(float bossZ)
         {
             BossDef bd = CurrentBossDef;
-            float squadFactor = Mode == GameMode.LastStand ? (6f + Math.Max(8, Soldiers.Count) * 0.55f) : (Math.Max(8, Soldiers.Count) * 0.85f);
+            float cappedSquad = Math.Min(110f, Math.Max(12, Soldiers.Count));
+            float squadFactor = Mode == GameMode.LastStand ? (8f + cappedSquad * 0.55f) : (cappedSquad * 0.72f);
             float fpsMult = Save.FirstPersonBossEnabled ? 1.25f : 1f;
             float bossHp = (float)Math.Round(26f * squadFactor * Save.DamageMultiplier * (Save.FireRatePerSoldier / 3.4f) * (1f + Level * 0.06f) * bd.HpMultiplier * fpsMult);
             float scale = Math.Min(7f, 4.4f * bd.SizeMultiplier * (1f + Math.Min(0.6f, (Level - 1) * 0.06f)));
@@ -920,7 +1113,8 @@ namespace DeadTide.Core
         private void LayoutSquad(bool snap)
         {
             int n = Soldiers.Count;
-            SquadRadius = 0.42f * (float)Math.Sqrt(Math.Max(1, n - 1)) + 0.35f;
+            float spacing = n > 80 ? 0.34f : 0.40f;
+            SquadRadius = Math.Min(3.6f, spacing * (float)Math.Sqrt(Math.Max(1, n - 1)) + 0.35f);
             for (int i = 0; i < n; i++)
             {
                 SoldierState s = Soldiers[i];
@@ -932,10 +1126,10 @@ namespace DeadTide.Core
                 else
                 {
                     int k = i - 1;
-                    float r = 0.42f * (float)Math.Sqrt(k + 0.5f);
+                    float r = Math.Min(SquadRadius, spacing * (float)Math.Sqrt(k + 0.5f));
                     float a = k * 2.39996f;
                     s.TargetOffsetX = (float)Math.Cos(a) * r;
-                    s.TargetOffsetZ = -(float)Math.Sin(a) * r * 0.75f - 0.15f;
+                    s.TargetOffsetZ = -(float)Math.Sin(a) * r * 0.78f - 0.15f;
                 }
                 if (snap)
                 {
@@ -961,9 +1155,11 @@ namespace DeadTide.Core
         {
             if (Soldiers.Count == 0) return;
 
+            int capShooters = 65;
             float dmgMult = Save.DamageMultiplier *
                             (PowerRemaining(PowerUpId.HollowPoints) > 0f ? 2f : 1f) *
                             (HeroAlly != null && !HeroAlly.Down && !HeroAlly.Jumping ? 2f : 1f);
+            float swarmDpsScale = Soldiers.Count > capShooters ? Soldiers.Count / (float)capShooters : 1f;
             float rateMult = (PowerRemaining(PowerUpId.RapidFire) > 0f ? 2.4f : 1f) *
                              GameCatalog.GetWeapon(ActiveWeapon).FireRateMultiplier;
             float baseInterval = 1f / (Save.FireRatePerSoldier * rateMult);
@@ -971,15 +1167,23 @@ namespace DeadTide.Core
             ZombieState boss = Boss;
             ZombieState brute = FindNearestThreat(ZombieKind.Brute, GameCatalog.WeaponRange);
 
+            int stride = Soldiers.Count > capShooters ? Math.Max(1, (Soldiers.Count - 1) / (capShooters - 1)) : 1;
+            _fireRoundRobin = (_fireRoundRobin + 1) % Math.Max(1, stride);
+
             for (int i = 0; i < Soldiers.Count; i++)
             {
                 SoldierState s = Soldiers[i];
-                float sx = Math.Clamp(SquadX + s.OffsetX, -GameCatalog.RoadHalfWidth + 0.3f, GameCatalog.RoadHalfWidth - 0.3f);
-                float sz = SquadZ + s.OffsetZ;
                 s.Cooldown -= dt * (s.IsLeader ? 2.2f : 1f);
                 if (s.Cooldown > 0f) continue;
 
                 s.Cooldown += baseInterval;
+                bool activeShooter = s.IsLeader || stride == 1 || ((i - 1) % stride == _fireRoundRobin);
+                if (!activeShooter) continue;
+
+                float sx = Math.Clamp(SquadX + s.OffsetX, -GameCatalog.RoadHalfWidth + 0.3f, GameCatalog.RoadHalfWidth - 0.3f);
+                float sz = SquadZ + s.OffsetZ;
+                float projDmg = dmgMult * (s.IsLeader ? 1f : swarmDpsScale);
+
                 ZombieState target = (Phase == GamePhase.BossFight && boss != null && !boss.IsDying)
                     ? boss
                     : (brute != null && (s.IsLeader || i % 3 != 0)) ? brute : FindNearestThreat(null, GameCatalog.WeaponRange, sx);
@@ -992,10 +1196,10 @@ namespace DeadTide.Core
                     for (int zi = 0; zi < Zombies.Count; zi++)
                     {
                         ZombieState z = Zombies[zi];
-                        if (!z.IsDying && z.Z >= sz && z.Z - sz <= 12.5f && Math.Abs(z.X - sx) <= 2.2f)
+                        if (!z.IsDying && z.Z >= sz && z.Z - sz <= 12.5f && Math.Abs(z.X - sx) <= 2.4f)
                         {
                             z.BurnTimer = Math.Max(z.BurnTimer, 3.2f);
-                            DamageZombie(z, 1.35f * dmgMult, DamageCause.Fire, sx, sz, BodyPartMask.Torso);
+                            DamageZombie(z, 1.35f * projDmg, DamageCause.Fire, sx, sz, BodyPartMask.Torso);
                         }
                     }
                     continue;
@@ -1003,7 +1207,7 @@ namespace DeadTide.Core
 
                 if (ActiveWeapon == WeaponId.Rocket && !s.IsLeader)
                 {
-                    SpawnRocket(sx, sz + 0.7f, target, 5.2f * dmgMult);
+                    SpawnRocket(sx, sz + 0.7f, target, 5.2f * projDmg);
                     continue;
                 }
 
@@ -1025,17 +1229,17 @@ namespace DeadTide.Core
                 {
                     for (int p = -2; p <= 2; p++)
                     {
-                        SpawnBullet(sx, sz + 0.6f, ang + p * 0.08f, 0.72f * dmgMult, s.IsLeader, 17f);
+                        SpawnBullet(sx, sz + 0.6f, ang + p * 0.08f, 0.72f * projDmg, s.IsLeader, 17f);
                     }
                     Emit(SimEventType.AudioCue, new Vec3(sx, 1f, sz), "shotgun", "", ColorRgb.FromHex("#ffb15a"));
                 }
                 else
                 {
-                    SpawnBullet(sx, sz + 0.6f, ang, dmgMult * (s.IsLeader ? 1.4f : 1f), s.IsLeader, GameCatalog.WeaponRange);
+                    SpawnBullet(sx, sz + 0.6f, ang, projDmg * (s.IsLeader ? 1.4f : 1f), s.IsLeader, GameCatalog.WeaponRange);
                     if (PowerRemaining(PowerUpId.SpreadShot) > 0f)
                     {
-                        SpawnBullet(sx, sz + 0.6f, ang - 0.13f, dmgMult, false, GameCatalog.WeaponRange);
-                        SpawnBullet(sx, sz + 0.6f, ang + 0.13f, dmgMult, false, GameCatalog.WeaponRange);
+                        SpawnBullet(sx, sz + 0.6f, ang - 0.13f, projDmg, false, GameCatalog.WeaponRange);
+                        SpawnBullet(sx, sz + 0.6f, ang + 0.13f, projDmg, false, GameCatalog.WeaponRange);
                     }
                     if (i == 0 || _shotCounter++ % 5 == 0)
                     {
@@ -1168,6 +1372,25 @@ namespace DeadTide.Core
                 }
                 if (p.Dead) continue;
 
+                // Explosive Barrel hits
+                for (int bi = 0; bi < Barrels.Count; bi++)
+                {
+                    BarrelState b = Barrels[bi];
+                    if (b.Dead) continue;
+                    if (Math.Abs(p.X - b.X) <= b.Radius && p.Z >= b.Z - b.Radius && prevZ <= b.Z + b.Radius)
+                    {
+                        if (p.IsRocket)
+                        {
+                            DetonateRocket(p, null);
+                            break;
+                        }
+                        DamageBarrel(b, p.Damage);
+                        p.Dead = true;
+                        break;
+                    }
+                }
+                if (p.Dead) continue;
+
                 // Zombie hits
                 for (int zi = 0; zi < Zombies.Count; zi++)
                 {
@@ -1253,6 +1476,17 @@ namespace DeadTide.Core
                 if (!c.Dead && Math.Abs(c.X - bx) < radius && Math.Abs(c.Z - bz) < radius)
                 {
                     DamageCrate(c, damage * 1.6f);
+                }
+            }
+            for (int i = 0; i < Barrels.Count; i++)
+            {
+                BarrelState b = Barrels[i];
+                if (b.Dead || b.DetonateDelay >= 0f) continue;
+                float dx = b.X - bx;
+                float dz = b.Z - bz;
+                if (dx * dx + dz * dz <= r2)
+                {
+                    DamageBarrel(b, damage * 1.5f);
                 }
             }
         }
@@ -1359,6 +1593,14 @@ namespace DeadTide.Core
             z.HitTimer = 0f;
             z.FlashTimer = 0f;
             Kills++;
+
+            KillCombo++;
+            ComboTimer = 2.2f;
+            if (KillCombo > 0 && KillCombo % 25 == 0)
+            {
+                string label = KillCombo >= 100 ? $"{KillCombo}x UNSTOPPABLE!" : KillCombo >= 50 ? $"{KillCombo}x MASSACRE!" : $"{KillCombo}x STREAK!";
+                Emit(SimEventType.ComboNotice, new Vec3(z.X, 2.8f, z.Z), label, "", ColorRgb.FromHex("#ffd447"), KillCombo);
+            }
 
             int baseCoins = z.Kind == ZombieKind.Brute ? 4 : z.Kind == ZombieKind.Boss ? 0 : 1;
             CoinsEarnedThisRun += (int)Math.Round(baseCoins * Save.CoinMultiplier);
@@ -1794,9 +2036,70 @@ namespace DeadTide.Core
             }
         }
 
+        private void UpdateBarrels(float dt)
+        {
+            for (int i = 0; i < Barrels.Count; i++)
+            {
+                BarrelState b = Barrels[i];
+                if (b.Dead) continue;
+                b.FlashTimer = Math.Max(0f, b.FlashTimer - dt);
+                if (b.DetonateDelay >= 0f)
+                {
+                    b.DetonateDelay -= dt;
+                    if (b.DetonateDelay <= 0f)
+                    {
+                        DetonateBarrel(b);
+                        continue;
+                    }
+                }
+                if (b.Z < SquadZ - 6f)
+                {
+                    b.Dead = true;
+                }
+            }
+        }
+
+        public void DamageBarrel(BarrelState b, float damage)
+        {
+            if (b == null || b.Dead) return;
+            b.Hp -= damage;
+            b.FlashTimer = 0.08f;
+            if (b.Hp <= 0f) DetonateBarrel(b);
+        }
+
+        public void DetonateBarrel(BarrelState b)
+        {
+            if (b == null || b.Dead) return;
+            b.Dead = true;
+            b.DetonateDelay = -1f;
+
+            Emit(SimEventType.BarrelExplode, new Vec3(b.X, 0.65f, b.Z), Vec3.Zero, ColorRgb.FromHex("#ff551a"), 2.4f);
+            Emit(SimEventType.Explosion, new Vec3(b.X, 0.65f, b.Z), Vec3.Zero, ColorRgb.FromHex("#ff6a2b"), 2.4f);
+            Emit(SimEventType.ScorchDecal, new Vec3(b.X, 0.02f, b.Z), Vec3.Zero, ColorRgb.FromHex("#15161a"), 2.1f);
+            Emit(SimEventType.ShockwaveRing, new Vec3(b.X, 0.08f, b.Z), Vec3.Zero, ColorRgb.FromHex("#ff9a2e"), 5.8f);
+            Emit(SimEventType.CameraImpulse, new Vec3(b.X, 0f, b.Z), Vec3.Zero, ColorRgb.FromHex("#ffffff"), 0.42f);
+            Emit(SimEventType.AudioCue, new Vec3(b.X, 0.6f, b.Z), "explosion", "", ColorRgb.FromHex("#ff551a"));
+            Emit(SimEventType.FloatingText, new Vec3(b.X, 2.2f, b.Z), "BOOM!", "", ColorRgb.FromHex("#ff9a2e"));
+
+            for (int i = 0; i < Barrels.Count; i++)
+            {
+                BarrelState other = Barrels[i];
+                if (other.Dead || other == b || other.DetonateDelay >= 0f) continue;
+                float dx = other.X - b.X;
+                float dz = other.Z - b.Z;
+                if (dx * dx + dz * dz <= 6.5f * 6.5f)
+                {
+                    other.DetonateDelay = 0.09f;
+                }
+            }
+
+            float blastDmg = 45f * Save.DamageMultiplier * (1f + Level * 0.25f);
+            ApplyBlastDamage(b.X, b.Z, 6.2f, blastDmg);
+        }
+
         private PowerUpId? ChooseSmartCrateLoot(CrateState c)
         {
-            int targetMen = Math.Min(MaxSoldiers, 5 + Level * 3);
+            int targetMen = Math.Min(MaxSoldiers, 12 + Level * 4);
             if (Soldiers.Count < targetMen * 0.55f) return PowerUpId.Reinforcements;
             if (c.Z > LevelLength - 45f && ActiveWeapon == WeaponId.Flamer) return PowerUpId.WeaponRocket;
             return null;

@@ -146,7 +146,9 @@ namespace DeadTide.Core
         SoldierLost = 21,
         HeroImpact = 22,
         AirstrikeShell = 23,
-        FlameJet = 24
+        FlameJet = 24,
+        BarrelExplode = 25,
+        ComboNotice = 26
     }
 
     [Serializable]

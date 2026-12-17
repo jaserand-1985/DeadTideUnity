@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using DeadTide.Unity;
 using UnityEditor;
 using UnityEditor.Build;
@@ -19,6 +18,7 @@ namespace DeadTide.Editor
         public const string PcUrpAssetPath = "Assets/Settings/URP_PC_Ultra.asset";
         public const string AndroidUrpAssetPath = "Assets/Settings/URP_Android_High.asset";
         public const string PostVolumeProfilePath = "Assets/Settings/DeadTide_PostProfile.asset";
+        public const string AssetCatalogPath = "Assets/Resources/DeadTideAssetCatalog.asset";
 
         public static string[] ShaderNames()
         {
@@ -26,8 +26,11 @@ namespace DeadTide.Editor
             {
                 CrowdRenderer.CrowdShaderName,
                 CrowdRenderer.MoltenShaderName,
+                CrowdRenderer.MagmaVortexShaderName,
                 WorldBuilder.RoadShaderName,
                 WorldBuilder.SkyShaderName,
+                WorldBuilder.SkyscraperShaderName,
+                WorldBuilder.OceanShaderName,
                 GateAndCrateView.HoloGateShaderName,
                 CombatVfxAndPhysics.FireSmokeShaderName,
                 CombatVfxAndPhysics.DecalShaderName
@@ -37,6 +40,17 @@ namespace DeadTide.Editor
         [MenuItem("Dead Tide/Set up Project & Build")]
         public static void SetUpProject()
         {
+            RunSetup(overwriteScene: false);
+        }
+
+        [MenuItem("Dead Tide/Rebuild Asset Catalog & Scene")]
+        public static void RebuildCatalogAndScene()
+        {
+            RunSetup(overwriteScene: true);
+        }
+
+        private static void RunSetup(bool overwriteScene)
+        {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 Debug.LogError("Dead Tide Setup: stop Play mode before running setup.");
@@ -44,13 +58,15 @@ namespace DeadTide.Editor
             }
 
             EnsureFolders();
+            CreateOrUpdateAssetCatalog();
             CreateOrUpdateUrpAssets();
             VolumeProfile volumeProfile = CreateOrUpdatePostProfile();
-            CreateGameSceneIfMissing(volumeProfile);
+            CreateGameScene(volumeProfile, overwriteScene);
             PutGameSceneFirstInBuildSettings();
             bool shadersOk = IncludeShaders();
             ConfigurePlatformSettings();
             AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
 
             Debug.Log("Dead Tide Setup: complete" + (shadersOk ? "." : " (warning: missing shader, see Console).") +
                       $" Open {GameScenePath} and press Play.");
@@ -60,6 +76,80 @@ namespace DeadTide.Editor
         {
             if (!AssetDatabase.IsValidFolder("Assets/Settings")) AssetDatabase.CreateFolder("Assets", "Settings");
             if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
+            if (!AssetDatabase.IsValidFolder("Assets/Resources")) AssetDatabase.CreateFolder("Assets", "Resources");
+        }
+
+        public static DeadTideAssetCatalog CreateOrUpdateAssetCatalog()
+        {
+            EnsureFolders();
+            var catalog = AssetDatabase.LoadAssetAtPath<DeadTideAssetCatalog>(AssetCatalogPath);
+            if (catalog == null)
+            {
+                catalog = ScriptableObject.CreateInstance<DeadTideAssetCatalog>();
+                AssetDatabase.CreateAsset(catalog, AssetCatalogPath);
+            }
+
+            // 27 Migrated Scenery GLBs
+            catalog.BuildingMedium = LoadGlb("Assets/Art/Scenery/Building_Medium_2_001.glb");
+            catalog.BuildingSmall = LoadGlb("Assets/Art/Scenery/Building_Small_1.glb");
+            catalog.FactoryComplex = LoadGlb("Assets/Art/Scenery/factory.glb");
+            catalog.FactoryHall = LoadGlb("Assets/Art/Scenery/factory_hall.glb");
+            catalog.ContainerBlue = LoadGlb("Assets/Art/Scenery/container_blue.glb");
+            catalog.ContainerOrange = LoadGlb("Assets/Art/Scenery/container_orange.glb");
+            catalog.ContainerGrey = LoadGlb("Assets/Art/Scenery/container_grey.glb");
+
+            catalog.Pine1 = LoadGlb("Assets/Art/Scenery/Pine_1.glb");
+            catalog.Pine2 = LoadGlb("Assets/Art/Scenery/Pine_2.glb");
+            catalog.CommonTree1 = LoadGlb("Assets/Art/Scenery/CommonTree_1.glb");
+            catalog.CommonTree2 = LoadGlb("Assets/Art/Scenery/CommonTree_2.glb");
+            catalog.Birch1 = LoadGlb("Assets/Art/Scenery/Birch_1.glb");
+            catalog.DeadTree1 = LoadGlb("Assets/Art/Scenery/DeadTree_1.glb");
+            catalog.DeadTree2 = LoadGlb("Assets/Art/Scenery/DeadTree_2.glb");
+            catalog.TwistedTree1 = LoadGlb("Assets/Art/Scenery/TwistedTree_1.glb");
+            catalog.BushCommon = LoadGlb("Assets/Art/Scenery/Bush_Common.glb");
+            catalog.BushLarge = LoadGlb("Assets/Art/Scenery/Bush_Large.glb");
+            catalog.Fern1 = LoadGlb("Assets/Art/Scenery/Fern_1.glb");
+            catalog.GrassTall = LoadGlb("Assets/Art/Scenery/Grass_Common_Tall.glb");
+            catalog.RockBig = LoadGlb("Assets/Art/Scenery/Rock_Big_1.glb");
+            catalog.RockMedium1 = LoadGlb("Assets/Art/Scenery/Rock_Medium_1.glb");
+            catalog.RockMedium2 = LoadGlb("Assets/Art/Scenery/Rock_Medium_2.glb");
+
+            catalog.Streetlight = LoadGlb("Assets/Art/Scenery/Streetlight_Single.glb");
+            catalog.TrafficLight = LoadGlb("Assets/Art/Scenery/TrafficLight.glb");
+            catalog.Bollard = LoadGlb("Assets/Art/Scenery/Prop_Bollard.glb");
+            catalog.Planter = LoadGlb("Assets/Art/Scenery/Prop_Planter_Single.glb");
+            catalog.StopSign = LoadGlb("Assets/Art/Scenery/Sign_Stop.glb");
+
+            // 16 Sculpted 3D Boss, Architecture & Gameplay Props
+            catalog.MagmaTitanPrefab = LoadGlb("Assets/Art/Bosses/MagmaTitan.glb");
+            catalog.ExplosiveBarrel = LoadGlb("Assets/Art/Props/ExplosiveBarrel.glb");
+            catalog.SupplyCrate = LoadGlb("Assets/Art/Props/SupplyCrate.glb");
+            catalog.MegaCache = LoadGlb("Assets/Art/Props/MegaCache.glb");
+            catalog.BridgeTower = LoadGlb("Assets/Art/Props/BridgeTower.glb");
+            catalog.BridgeTrussSegment = LoadGlb("Assets/Art/Props/BridgeTrussSegment.glb");
+            catalog.JerseyBarrier = LoadGlb("Assets/Art/Props/JerseyBarrier.glb");
+            catalog.WreckedCar = LoadGlb("Assets/Art/Props/WreckedCar.glb");
+            catalog.Gravestone = LoadGlb("Assets/Art/Props/Gravestone.glb");
+            catalog.IronFence = LoadGlb("Assets/Art/Props/IronFence.glb");
+            catalog.SandstoneMesa = LoadGlb("Assets/Art/Props/SandstoneMesa.glb");
+            catalog.WeaponRifle = LoadGlb("Assets/Art/Props/Weapon_Rifle.glb");
+            catalog.WeaponMinigun = LoadGlb("Assets/Art/Props/Weapon_Minigun.glb");
+            catalog.WeaponRocket = LoadGlb("Assets/Art/Props/Weapon_Rocket.glb");
+            catalog.WeaponShotgun = LoadGlb("Assets/Art/Props/Weapon_Shotgun.glb");
+            catalog.WeaponFlamer = LoadGlb("Assets/Art/Props/Weapon_Flamer.glb");
+
+            EditorUtility.SetDirty(catalog);
+            return catalog;
+        }
+
+        private static GameObject LoadGlb(string path)
+        {
+            GameObject go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (go == null)
+            {
+                Debug.LogWarning($"Dead Tide Setup: asset prefab not yet imported at '{path}'. Ensure glTFast finished importing.");
+            }
+            return go;
         }
 
         private static void CreateOrUpdateUrpAssets()
@@ -119,7 +209,7 @@ namespace DeadTide.Editor
             urpAsset.msaaSampleCount = isMobile ? 2 : 4;
             urpAsset.renderScale = 1.0f;
             urpAsset.shadowCascadeCount = isMobile ? 2 : 4;
-            urpAsset.shadowDistance = isMobile ? 95f : 180f;
+            urpAsset.shadowDistance = isMobile ? 105f : 195f;
             urpAsset.supportsCameraDepthTexture = true;
             urpAsset.supportsCameraOpaqueTexture = true;
 
@@ -145,9 +235,9 @@ namespace DeadTide.Editor
 
             if (!profile.TryGet(out Bloom bloom)) bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 1.05f;
+            bloom.threshold.value = 0.95f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.55f;
+            bloom.intensity.value = 0.62f;
             bloom.scatter.overrideState = true;
             bloom.scatter.value = 0.68f;
 
@@ -163,9 +253,10 @@ namespace DeadTide.Editor
             return profile;
         }
 
-        private static void CreateGameSceneIfMissing(VolumeProfile postProfile)
+        private static void CreateGameScene(VolumeProfile postProfile, bool overwrite)
         {
-            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(GameScenePath) != null) return;
+            bool exists = AssetDatabase.LoadAssetAtPath<SceneAsset>(GameScenePath) != null;
+            if (exists && !overwrite) return;
 
             Scene before = SceneManager.GetActiveScene();
             Scene game = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
@@ -186,7 +277,7 @@ namespace DeadTide.Editor
             Light sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.shadows = LightShadows.Soft;
-            sun.intensity = 2.8f;
+            sun.intensity = 3.2f;
             RenderSettings.sun = sun;
 
             var volGo = new GameObject("GlobalPostVolume");
@@ -273,7 +364,6 @@ namespace DeadTide.Editor
             PlayerSettings.productName = "Dead Tide";
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
-            // Android configuration: Vulkan + OpenGLES3 fallback, IL2CPP ARM64, API 26+
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.deadtide.unity");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
@@ -281,7 +371,6 @@ namespace DeadTide.Editor
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 });
 
-            // Windows PC configuration: D3D12 + Vulkan
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D12, GraphicsDeviceType.Vulkan, GraphicsDeviceType.Direct3D11 });
         }

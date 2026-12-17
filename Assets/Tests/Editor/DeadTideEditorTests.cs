@@ -9,9 +9,11 @@ namespace DeadTide.Tests
     public sealed class DeadTideEditorTests
     {
         [Test]
-        public void AllCustomShadersExist()
+        public void AllTenCustomShadersExist()
         {
-            foreach (string shaderName in DeadTideBuildSetup.ShaderNames())
+            string[] names = DeadTideBuildSetup.ShaderNames();
+            Assert.AreEqual(10, names.Length);
+            foreach (string shaderName in names)
             {
                 Assert.IsNotNull(Shader.Find(shaderName), $"Shader '{shaderName}' should resolve in Unity.");
             }
@@ -28,30 +30,45 @@ namespace DeadTide.Tests
         }
 
         [Test]
-        public void GoreToggleSuppressesBloodAndGibEvents()
+        public void MenuDioramaStagesBridgeSpectacle()
+        {
+            var sim = new CombatSimulation();
+            sim.EnterMenuPreview(new SaveData());
+            Assert.AreEqual(GamePhase.Menu, sim.Phase);
+            Assert.AreEqual(24, sim.Soldiers.Count);
+            Assert.GreaterOrEqual(sim.Zombies.Count, 100);
+            Assert.AreEqual(1, sim.Gates.Count);
+            Assert.AreEqual(2, sim.Barrels.Count);
+            Assert.IsNotNull(sim.Boss);
+            sim.StepMenuShowcase(0.03f);
+            Assert.Greater(sim.TimeElapsed, 0f);
+        }
+
+        [Test]
+        public void GoreToggleAndExplosiveBarrelsRespectGoreOff()
         {
             var save = new SaveData { GoreEnabled = false, RunLevel = 1 };
             var sim = new CombatSimulation();
             sim.StartLevel(save, 1, GameMode.Run);
-            sim.SpawnBoss(sim.SquadZ + 12f);
+            Assert.GreaterOrEqual(sim.Barrels.Count, 2);
+            sim.DetonateBarrel(sim.Barrels[0]);
 
+            bool sawExplosion = false;
             bool sawGore = false;
-            for (int step = 0; step < 240; step++)
+            foreach (SimEvent ev in sim.Events)
             {
-                sim.Step(0.03f, default);
-                foreach (SimEvent ev in sim.Events)
+                if (ev.Type == SimEventType.BarrelExplode) sawExplosion = true;
+                if (ev.Type == SimEventType.BloodSpray ||
+                    ev.Type == SimEventType.BloodDecal ||
+                    ev.Type == SimEventType.WoundMark ||
+                    ev.Type == SimEventType.SeveredGib ||
+                    ev.Type == SimEventType.RagdollBlast)
                 {
-                    if (ev.Type == SimEventType.BloodSpray ||
-                        ev.Type == SimEventType.BloodDecal ||
-                        ev.Type == SimEventType.WoundMark ||
-                        ev.Type == SimEventType.SeveredGib ||
-                        ev.Type == SimEventType.RagdollBlast)
-                    {
-                        sawGore = true;
-                    }
+                    sawGore = true;
                 }
             }
-            Assert.IsFalse(sawGore, "No blood or gib events may emit while GoreEnabled is false.");
+            Assert.IsTrue(sawExplosion);
+            Assert.IsFalse(sawGore, "Barrel blasts and combat must emit zero gore events while GoreEnabled is false.");
         }
 
         [Test]

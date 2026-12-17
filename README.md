@@ -1,55 +1,46 @@
 # Dead Tide — Unity 6.7 LTS Edition
 
-A ground-up **Unity 6.7 LTS (`6000.7.0f1`) URP** rebuild and visual upgrade of **Dead Tide**, targeting **Windows PC** and **Android**, migrated from `jaserand-1985/Claude` (`claude/project-thread-du1f30`) into its own dedicated repository.
+A ground-up **Unity 6.7 LTS (`6000.7.0f1`) URP** rebuild and full visual spectacle overhaul of **Dead Tide**, targeting **Windows PC** and **Android**, migrated from `jaserand-1985/Claude` into its own dedicated repository.
 
-## Highlights & Upgrades
+## Visual & Gameplay Overhaul Highlights
 
-- **Unity 6.7 LTS Universal Render Pipeline (`17.7.0`):**
-  - Dual-tier URP presets (`URP_PC_Ultra` & `URP_Android_High`) with Forward+ clustered lighting, HDR, AgX/ACES tonemapping, Dual/Kawase Bloom, Vignette, and Chromatic Aberration.
-  - Custom HLSL URP shaders with `DepthNormals` passes for **Screen Space Reflections (SSR)** and **Ground Truth Ambient Occlusion (GTAO)** on wet roads, puddles, metallic armor, and glossy blood pools.
-  - **Tile-Only Mode** enabled on Android mobile renderer assets for low-bandwidth Vulkan/GLES3 rendering.
-- **Hybrid Visual Direction (Spectacle + Horror):**
-  - **Highway Bridge** opens in crisp sunlit spectacle with towering glass skyscrapers, steel bridge trusses, and cobalt-blue tactical SWAT squad readability, then rotates dynamically through **Downtown**, **Pine Forest**, **Desert Highway**, **Dead Woods**, and **Factory District** across 8 atmospheric moods (`Sunlit Spectacle`, `Golden Hour`, `Dusk`, `Thick Fog`, `Nightfall`, `Mist`, `Dead of Night`, `Fog Bank`).
-- **13 Bosses (including new Magma Titan Kaiju):**
-  - All 12 original bosses (`Rotfather`, `Mother Maggot`, `The Butcher`, `The Warden`, `The Crawler`, `The Pumpkin King`, `The Flayed`, `Iron Grunt`, `The Axeman`, `Gutmouth`, `The Abomination`, `The Mutagen`) plus **Magma Titan** — a colossal volcanic kaiju with flowing HDR magma fissures (`DeadTideMoltenBoss.shader`), glowing dorsal spines, and rocket blast vulnerability.
-- **Two Full Game Modes:**
-  - **RUN Campaign:** Squad steering, shoot-to-flip holographic gates, Gate Boost, smart supply crates, roadside MEGA caches, HOLD button, brute halts, 4 weapons + squad leader minigun, 13 power-ups, and 4 Armory upgrades.
-  - **LAST STAND:** Fixed defensive stand against escalating surges, Armory & Supply side columns, and deployable Hero ally (`2×` squad damage).
-- **4 Camera Views & First-Person Boss Dismemberment:**
-  - Smooth transitions between `DynamicLane`, `BossReveal`, `FirstPersonBoss` (aimed per-limb severing + one-legged hopping), and `SlowMoFinisher` (`Time.timeScale` dilation + Cinemachine impulse shake).
-- **Strict Gore ON / OFF Toggle:**
-  - **GORE ON:** Glossy spreading blood pools, blood sprays, per-hit bullet wounds, severed limbs/gibs with red interiors, and ragdoll blasts.
-  - **GORE OFF:** Zero blood, wounds, or dismembered body parts — replaced with clean arcade spark bursts, energy dissolves, and knockback physics.
+- **Unity 6.7 LTS Universal Render Pipeline (`17.7.0`) & 10 Custom HLSL Shaders:**
+  - Dual-tier URP presets (`URP_PC_Ultra` & `URP_Android_High` with Mobile Tile-Only Mode), Forward+ clustered lighting, HDR, AgX/ACES tonemapping, Bloom, Vignette, and Chromatic Aberration.
+  - **`DeadTide/WetRoad`**: World-space PBR asphalt/dirt/sand with crisp double-yellow centerlines, dashed white lane markings, tire wear bands, puddles, rain ripples, and `DepthNormals` smoothness for SSR reflections.
+  - **`DeadTide/SkyscraperFacade`**: World-space sunlit glass curtain walls, structural mullions, sky Fresnel reflections, and lit interior office windows flanking Highway Bridge & Downtown.
+  - **`DeadTide/OceanWater`**: Animated scrolling ocean waves below Highway Bridge with Fresnel sky bounce and sun-glint highlights.
+  - **`DeadTide/MoltenBoss` & `DeadTide/MagmaVortex`**: Articulated volcanic **Magma Titan** kaiju (`Assets/Art/Bosses/MagmaTitan.glb`) standing inside a swirling HDR plasma eruption column with blazing ridged magma fissures and crystal dorsal spines.
+  - **`DeadTide/HoloGate`**, **`DeadTide/CrowdVAT`**, **`DeadTide/AtmosphericSky`**, **`DeadTide/VfxFireSmoke`**, and **`DeadTide/DecalSplatter`**.
+- **True 3D Worlds & Props (`43` Prefabs Wired via `DeadTideAssetCatalog`):**
+  - Instantiates all **27** migrated `.glb` scenery models (`Pine_1/2`, `CommonTree_1/2`, `Birch_1`, `DeadTree_1/2`, `TwistedTree_1`, `Building_Medium_2_001`, `Building_Small_1`, `factory`, `factory_hall`, containers, streetlights, traffic lights, rocks, ferns, bushes) PLUS **16** newly sculpted `.glb` models (`MagmaTitan`, 5 spinning 3D weapon pickups, `ExplosiveBarrel`, `SupplyCrate`, `MegaCache`, `BridgeTower` + catenary suspension cables, `BridgeTrussSegment`, `JerseyBarrier`, `WreckedCar`, `Gravestone`, `IronFence`, `SandstoneMesa`).
+- **Massive Mob Scale & Explosive Chain Reactions:**
+  - GPU-instanced VAT crowd capacity scaled to **240 tactical blue SWAT soldiers** and **750 surging zombies** across a widened `11.4m` highway.
+  - Shoot **Explosive Red TNT Barrels** inside hordes to trigger blazing multi-barrel chain detonations, expanding ground shockwave rings, camera punch, and `KILL COMBO` streaks.
+  - GPU-instanced bullet tracers & muzzle flashes, crisp black-outlined world-space gate/barrel labels, tracked cobalt-blue squad count pill badge (`x24`, `x148`), and pooled rising combat text (`+24`, `BOOM!`, `50x MASSACRE!`).
+- **Live Sunlit Bridge Title Diorama & Strict Gore Toggle:**
+  - Launches directly onto a live animated Highway Bridge battle (`24` blue soldiers, `+24 / -18` gate, TNT barrels, `130`-zombie horde, and towering Magma Titan) beneath a clean lower-deck menu.
+  - **GORE ON:** Glossy blood pools, sprays, bullet wounds, severed limbs/gibs with red interiors, ragdoll blasts.
+  - **GORE OFF:** Zero blood, wounds, or severed body parts — replaced with clean arcade spark bursts, energy dissolves, and knockback physics.
 
 ## Opening & Building in Unity 6.7 LTS
 
 1. Open this folder in **Unity Hub** using **Unity `6000.7.0f1` (Unity 6.7 LTS)**.
-2. Wait for package resolution (`Packages/manifest.json`) and script compilation.
-3. From the top menu bar, run **`Dead Tide > Set up Project & Build`**.
+2. Wait for package resolution (`Packages/manifest.json`) and initial `.glb` import (`glTFast 6.22.0`).
+3. From the top menu bar, run **`Dead Tide > Set up Project & Build`** (or **`Dead Tide > Rebuild Asset Catalog & Scene`** to regenerate assets & scene):
+   - Populates `Assets/Resources/DeadTideAssetCatalog.asset` with all 43 `.glb` prefabs.
    - Creates `Assets/Settings/URP_PC_Ultra.asset`, `Assets/Settings/URP_Android_High.asset`, and `Assets/Settings/DeadTide_PostProfile.asset`.
    - Creates `Assets/Scenes/DeadTide.unity` and sets it first in Build Settings.
-   - Registers all 7 `DeadTide/*` shaders in `GraphicsSettings > Always Included Shaders`.
+   - Registers all 10 `DeadTide/*` shaders in `GraphicsSettings > Always Included Shaders`.
    - Configures Android (`Vulkan` + `IL2CPP` + `ARM64` + Min API 26) and Windows (`Direct3D12` + `Vulkan`).
-4. Open `Assets/Scenes/DeadTide.unity` and press **Play** (or switch Build Profile to **Windows** / **Android** and build).
+4. Open `Assets/Scenes/DeadTide.unity` and press **Play** (or build Windows / Android).
 
-### Automated Visual Tour (`-shots`)
+Want to drop in free Asset Store packs? See [docs/FREE-ASSET-UPGRADES.md](docs/FREE-ASSET-UPGRADES.md).
 
-Launch a built player with `-shots <folder>` to automatically capture frames of the menu bridge, gameplay, boss reveal, and Gore-OFF mode:
-
-```sh
-DeadTide.exe -screen-fullscreen 0 -screen-width 1920 -screen-height 1080 -shots ./Shots
-```
-
-## Controls
+## Controls & Headless Verification
 
 - **Steer / Aim:** Drag horizontally with mouse or touch, or use `A` / `D` / `Arrow Keys`.
-- **HOLD:** Hold `Space` or press the on-screen **HOLD** button.
-- **Pause:** `Esc` or top-right **II** button.
-- **Screenshot:** `F12` saves to `Pictures/Dead Tide`.
-
-## Headless Verification
-
-Verify the pure-C# simulation, RUN/LAST STAND campaigns, boss dismemberment, Gore ON/OFF toggle, all 19 binary VAT models, audio/texture assets, and Unity 6.7 shader & API compliance without opening the Unity Editor:
+- **HOLD:** Hold `Space` or press on-screen **HOLD**.
+- **Pause / Screenshot:** `Esc` (pause) · `F12` (`Pictures/Dead Tide`).
 
 ```sh
 dotnet run --project tools/DeadTideCheck

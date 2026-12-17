@@ -105,11 +105,11 @@ namespace DeadTide.Core
 
     public static class GameCatalog
     {
-        public const float RoadWidth = 9.0f;
+        public const float RoadWidth = 11.4f;
         public const float RoadHalfWidth = RoadWidth * 0.5f;
-        public const float SteerClamp = 3.8f;
+        public const float SteerClamp = 4.6f;
         public const float BulletSpeed = 44f;
-        public const float WeaponRange = 31f;
+        public const float WeaponRange = 36f;
 
         public static readonly MapThemeDef[] Maps =
         {
@@ -119,8 +119,8 @@ namespace DeadTide.Core
                 DefaultMood = MoodId.SunlitSpectacle, HasSkylineBackdrop = true, HasBossArena = false,
                 RoadTexture = "road-asphalt",
                 SkyTop = ColorRgb.FromHex("#1e4e94"), SkyMid = ColorRgb.FromHex("#5c9ee8"), SkyHorizon = ColorRgb.FromHex("#d6ebff"),
-                SunColor = ColorRgb.FromHex("#fff2d6"), SunIntensity = 3.2f, SunDirection = new Vec3(-0.35f, 0.52f, 0.78f).Normalized,
-                FogColor = ColorRgb.FromHex("#b9d8f4"), FogNear = 58f, FogFar = 380f,
+                SunColor = ColorRgb.FromHex("#fff2d6"), SunIntensity = 3.4f, SunDirection = new Vec3(-0.35f, 0.52f, 0.78f).Normalized,
+                FogColor = ColorRgb.FromHex("#b9d8f4"), FogNear = 72f, FogFar = 440f,
                 AmbientSky = ColorRgb.FromHex("#92c2ff"), AmbientGround = ColorRgb.FromHex("#455066"),
                 Exposure = 1.15f, StormChance = 0.0f, Wetness = 0.15f
             },

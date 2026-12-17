@@ -43,7 +43,7 @@ namespace DeadTide.Core
 
         public float DamageMultiplier => (float)Math.Pow(1.20, DmgUpgrade);
         public float FireRatePerSoldier => (float)(3.4 * Math.Pow(1.10, RateUpgrade));
-        public int StartingSoldiers => 3 + RecruitsUpgrade;
+        public int StartingSoldiers => 8 + RecruitsUpgrade;
         public float CoinMultiplier => 1f + 0.25f * ScavengerUpgrade;
 
         public int GetUpgradeRank(UpgradeId id)

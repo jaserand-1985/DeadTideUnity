@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using DeadTide.Core;
 
@@ -20,6 +21,7 @@ namespace DeadTide.Checks
             VerifyLastStandPlaythrough();
             VerifyBossDismemberment();
             VerifyGoreOnVsOff();
+            VerifyMassiveMobBarrelsAndMenuDiorama();
             VerifyRealAssetsAndVatBinaries(repoRoot);
             VerifyShadersAndUnity67Compliance(repoRoot);
 
@@ -287,6 +289,77 @@ namespace DeadTide.Checks
             return goreCount;
         }
 
+        private static void VerifyMassiveMobBarrelsAndMenuDiorama()
+        {
+            // 1. Live Menu Bridge Diorama
+            var menuSim = new CombatSimulation();
+            menuSim.EnterMenuPreview(new SaveData());
+            Assert(menuSim.Phase == GamePhase.Menu, "Menu diorama phase.");
+            Assert(menuSim.Soldiers.Count == 24, $"Menu diorama should spawn 24 soldiers, got {menuSim.Soldiers.Count}.");
+            Assert(menuSim.Zombies.Count >= 100, $"Menu diorama should stage >=100 zombies, got {menuSim.Zombies.Count}.");
+            Assert(menuSim.Gates.Count == 1, "Menu diorama should stage +24/-18 gate.");
+            Assert(menuSim.Barrels.Count == 2, "Menu diorama should stage 2 red barrels.");
+            Assert(menuSim.Boss != null && menuSim.Boss.BossDef.Name == "MAGMA TITAN", "Menu diorama should showcase MAGMA TITAN.");
+            float tBefore = menuSim.TimeElapsed;
+            menuSim.StepMenuShowcase(0.04f);
+            Assert(menuSim.TimeElapsed > tBefore, "StepMenuShowcase must advance idle animation timer.");
+
+            // 2. Massive Mob Scale on RUN Level 1 + Barrel Chain Detonation with Gore OFF
+            var save = new SaveData { GoreEnabled = false, DmgUpgrade = 2, RateUpgrade = 2, RecruitsUpgrade = 4 };
+            var sim = new CombatSimulation();
+            sim.StartLevel(save, 1, GameMode.Run, seed: 77);
+            Assert(sim.Soldiers.Count >= 12, $"Level 1 starting squad should be >= 12 with upgrades, got {sim.Soldiers.Count}.");
+            Assert(sim.Barrels.Count >= 6, $"Run course must place explosive barrels, got {sim.Barrels.Count}.");
+
+            bool testedChain = false;
+            int totalGore = 0;
+            for (int step = 0; step < 3000 && sim.Phase != GamePhase.Victory; step++)
+            {
+                float targetX = 0f;
+                for (int gi = 0; gi < sim.Gates.Count; gi++)
+                {
+                    if (!sim.Gates[gi].Passed && sim.Gates[gi].Z > sim.SquadZ)
+                    {
+                        targetX = sim.Gates[gi].Left.IsGood ? sim.Gates[gi].Left.CenterX : sim.Gates[gi].Right.CenterX;
+                        break;
+                    }
+                }
+                sim.Step(0.03f, new InputSnapshot { HasTargetX = true, TargetX = targetX });
+
+                if (!testedChain && sim.PeakLiveZombies >= 45 && sim.Zombies.Count > 10)
+                {
+                    ZombieState sample = sim.Zombies[0];
+                    var b1 = new BarrelState { Id = 99001, X = sample.X, Z = sample.Z, Hp = 5f, MaxHp = 5f };
+                    var b2 = new BarrelState { Id = 99002, X = sample.X + 2.2f, Z = sample.Z, Hp = 5f, MaxHp = 5f };
+                    sim.Barrels.Add(b1);
+                    sim.Barrels.Add(b2);
+                    int killsBefore = sim.Kills;
+                    sim.DetonateBarrel(b1);
+                    for (int k = 0; k < 5; k++) sim.Step(0.03f, default);
+                    Assert(b1.Dead && b2.Dead, "Nearby barrel must chain-detonate cleanly.");
+                    Assert(sim.Kills > killsBefore, "Barrel blast must kill nearby zombies.");
+                    testedChain = true;
+                }
+
+                foreach (SimEvent ev in sim.Events)
+                {
+                    if (ev.Type == SimEventType.BloodSpray || ev.Type == SimEventType.BloodDecal ||
+                        ev.Type == SimEventType.WoundMark || ev.Type == SimEventType.SeveredGib ||
+                        ev.Type == SimEventType.RagdollBlast)
+                    {
+                        totalGore++;
+                    }
+                }
+            }
+
+            Assert(sim.PeakLiveZombies >= 45, $"Expected massive horde PeakLiveZombies >= 45, got {sim.PeakLiveZombies}.");
+            Assert(sim.PeakSquadCount >= 20, $"Expected massive squad PeakSquadCount >= 20, got {sim.PeakSquadCount}.");
+            Assert(testedChain, "Barrel chain detonation scenario did not trigger.");
+            Assert(totalGore == 0, $"Gore OFF must emit 0 gore events across massive combat & barrels, got {totalGore}.");
+
+            Console.WriteLine($"[PASS] Live Bridge diorama, massive mob scale (peak squad={sim.PeakSquadCount}, horde={sim.PeakLiveZombies}), barrel chain & Gore OFF verified");
+        }
+
         private static void VerifyRealAssetsAndVatBinaries(string repoRoot)
         {
             string modelsDir = Path.Combine(repoRoot, "Assets/StreamingAssets/Models");
@@ -340,13 +413,82 @@ namespace DeadTide.Checks
             int sceneryCount = Directory.GetFiles(Path.Combine(repoRoot, "Assets/Art/Scenery"), "*.glb").Length;
             Assert(audioCount == 29, $"Expected 29 .ogg audio files (+CREDITS.md), got {audioCount}.");
             Assert(groundCount == 24, $"Expected 24 ground PBR textures, got {groundCount}.");
-            Assert(sceneryCount >= 22, $"Expected >=22 scenery GLBs, got {sceneryCount}.");
+            Assert(sceneryCount >= 27, $"Expected 27 scenery GLBs, got {sceneryCount}.");
 
             byte[] factoryGlb = File.ReadAllBytes(Path.Combine(repoRoot, "Assets/Art/Scenery/factory.glb"));
             string factoryStr = System.Text.Encoding.ASCII.GetString(factoryGlb, 0, Math.Min(factoryGlb.Length, 131072));
             Assert(!factoryStr.Contains("image/webp"), "factory.glb must not contain embedded image/webp.");
 
-            Console.WriteLine($"[PASS] Decoded all {decodedModels} VAT models & {decodedGibs} gib sets, 0 .webp, all {audioCount} audio & {groundCount} PBR maps intact");
+            // Validate all 16 generated high-detail GLBs in Assets/Art/Props & Assets/Art/Bosses
+            string[] expectedProps =
+            {
+                "Assets/Art/Bosses/MagmaTitan.glb",
+                "Assets/Art/Props/ExplosiveBarrel.glb",
+                "Assets/Art/Props/SupplyCrate.glb",
+                "Assets/Art/Props/MegaCache.glb",
+                "Assets/Art/Props/BridgeTower.glb",
+                "Assets/Art/Props/BridgeTrussSegment.glb",
+                "Assets/Art/Props/JerseyBarrier.glb",
+                "Assets/Art/Props/WreckedCar.glb",
+                "Assets/Art/Props/Gravestone.glb",
+                "Assets/Art/Props/IronFence.glb",
+                "Assets/Art/Props/SandstoneMesa.glb",
+                "Assets/Art/Props/Weapon_Rifle.glb",
+                "Assets/Art/Props/Weapon_Minigun.glb",
+                "Assets/Art/Props/Weapon_Rocket.glb",
+                "Assets/Art/Props/Weapon_Shotgun.glb",
+                "Assets/Art/Props/Weapon_Flamer.glb"
+            };
+            int propTriSum = 0;
+            foreach (string rel in expectedProps)
+            {
+                propTriSum += VerifyGlbFile(Path.Combine(repoRoot, rel));
+            }
+            Assert(propTriSum > 4000, $"Expected >4000 total sculpted triangles across 16 GLBs, got {propTriSum}.");
+
+            Console.WriteLine($"[PASS] Decoded all {decodedModels} VAT models, {decodedGibs} gibs, 27 scenery & 16 sculpted GLBs ({propTriSum} tris), 0 .webp");
+        }
+
+        private static int VerifyGlbFile(string path)
+        {
+            Assert(File.Exists(path), $"Missing GLB file: {path}");
+            byte[] data = File.ReadAllBytes(path);
+            Assert(data.Length >= 28, $"Truncated GLB: {path}");
+            uint magic = BitConverter.ToUInt32(data, 0);
+            uint ver = BitConverter.ToUInt32(data, 4);
+            uint totalLen = BitConverter.ToUInt32(data, 8);
+            Assert(magic == 0x46546C67u && ver == 2u && totalLen == (uint)data.Length, $"Invalid GLB header in {path}");
+
+            uint jsonLen = BitConverter.ToUInt32(data, 12);
+            uint jsonType = BitConverter.ToUInt32(data, 16);
+            Assert(jsonType == 0x4E4F534Au && 20 + jsonLen <= data.Length, $"Invalid GLB JSON chunk in {path}");
+
+            string jsonStr = System.Text.Encoding.UTF8.GetString(data, 20, (int)jsonLen);
+            Assert(!jsonStr.Contains("image/webp"), $"Embedded image/webp found in {path}");
+
+            int tris = 0;
+            using (JsonDocument doc = JsonDocument.Parse(jsonStr))
+            {
+                JsonElement root = doc.RootElement;
+                JsonElement accessors = root.GetProperty("accessors");
+                JsonElement meshes = root.GetProperty("meshes");
+                Assert(meshes.GetArrayLength() > 0, $"Empty meshes in {path}");
+                foreach (JsonElement mesh in meshes.EnumerateArray())
+                {
+                    foreach (JsonElement prim in mesh.GetProperty("primitives").EnumerateArray())
+                    {
+                        int posIdx = prim.GetProperty("attributes").GetProperty("POSITION").GetInt32();
+                        JsonElement posAcc = accessors[posIdx];
+                        Assert(posAcc.TryGetProperty("min", out JsonElement minEl) && minEl.GetArrayLength() == 3, $"Missing POSITION min in {path}");
+                        Assert(posAcc.TryGetProperty("max", out JsonElement maxEl) && maxEl.GetArrayLength() == 3, $"Missing POSITION max in {path}");
+                        int idxIdx = prim.GetProperty("indices").GetInt32();
+                        int idxCount = accessors[idxIdx].GetProperty("count").GetInt32();
+                        Assert(idxCount > 0 && idxCount % 3 == 0, $"Invalid triangle indices in {path}");
+                        tris += idxCount / 3;
+                    }
+                }
+            }
+            return tris;
         }
 
         private static void VerifyShadersAndUnity67Compliance(string repoRoot)
@@ -356,7 +498,10 @@ namespace DeadTide.Checks
             {
                 "DeadTideCrowdVAT.shader",
                 "DeadTideMoltenBoss.shader",
+                "DeadTideMagmaVortex.shader",
                 "DeadTideWetRoad.shader",
+                "DeadTideSkyscraperFacade.shader",
+                "DeadTideOceanWater.shader",
                 "DeadTideHoloGate.shader",
                 "DeadTideAtmosphericSky.shader",
                 "DeadTideVfxFireSmoke.shader",
@@ -373,7 +518,10 @@ namespace DeadTide.Checks
                 foreach (char c in text) { if (c == '{') open++; else if (c == '}') close++; }
                 Assert(open == close && open > 0, $"{sName} unbalanced braces ({open} vs {close}).");
 
-                if (sName == "DeadTideCrowdVAT.shader" || sName == "DeadTideMoltenBoss.shader" || sName == "DeadTideWetRoad.shader")
+                if (sName == "DeadTideCrowdVAT.shader" ||
+                    sName == "DeadTideMoltenBoss.shader" ||
+                    sName == "DeadTideWetRoad.shader" ||
+                    sName == "DeadTideSkyscraperFacade.shader")
                 {
                     Assert(text.Contains("\"LightMode\" = \"DepthNormals\""), $"{sName} missing DepthNormals pass for URP 6.7 SSR.");
                 }
@@ -388,7 +536,7 @@ namespace DeadTide.Checks
                 Match m = forbidden.Match(src);
                 Assert(!m.Success, $"Forbidden removed Unity 6.5+ API '{m.Value}' found in {cs}.");
             }
-            Console.WriteLine("[PASS] All 7 URP 6.7 shaders & Unity 6.7 C# API compliance verified");
+            Console.WriteLine($"[PASS] All {expectedShaders.Length} URP 6.7 shaders & Unity 6.7 C# API compliance verified");
         }
 
         private static string FindRepoRoot()

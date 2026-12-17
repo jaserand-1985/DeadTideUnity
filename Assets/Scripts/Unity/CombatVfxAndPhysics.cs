@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using DeadTide.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace DeadTide.Unity
 {
@@ -9,10 +10,24 @@ namespace DeadTide.Unity
         public const string FireSmokeShaderName = "DeadTide/VfxFireSmoke";
         public const string DecalShaderName = "DeadTide/DecalSplatter";
 
+        private struct TracerInstance
+        {
+            public Matrix4x4 Matrix;
+            public int ColorBucket; // 0=gold, 1=orange, 2=crimson
+            public float Life;
+        }
+
+        private struct MuzzleInstance
+        {
+            public Matrix4x4 Matrix;
+            public float Life;
+        }
+
         private sealed class PhysicsChunk
         {
             public GameObject Go;
             public Rigidbody Rb;
+            public MeshFilter Mf;
             public MeshRenderer Mr;
             public float Life;
         }
@@ -31,26 +46,57 @@ namespace DeadTide.Unity
         {
             public GameObject Go;
             public Material Mat;
-            public Vector3 Vel;
+            public Vector3 MoveVel;
             public float Age;
             public float Life;
             public float StartScale;
             public float EndScale;
         }
 
+        private sealed class ShockwaveEntry
+        {
+            public GameObject Go;
+            public Material Mat;
+            public float Age;
+            public float Life;
+            public float MaxRadius;
+            public Color BaseColor;
+        }
+
+        private readonly List<TracerInstance> _tracers = new List<TracerInstance>(512);
+        private readonly List<Matrix4x4>[] _tracerBuckets =
+        {
+            new List<Matrix4x4>(256),
+            new List<Matrix4x4>(256),
+            new List<Matrix4x4>(256)
+        };
+        private readonly List<MuzzleInstance> _muzzles = new List<MuzzleInstance>(128);
+        private readonly List<Matrix4x4> _muzzleMatrices = new List<Matrix4x4>(128);
+
         private readonly List<PhysicsChunk> _chunks = new List<PhysicsChunk>(96);
         private readonly List<DecalEntry> _decals = new List<DecalEntry>(180);
-        private readonly List<PuffEntry> _puffs = new List<PuffEntry>(120);
-        private readonly List<GameObject> _tracers = new List<GameObject>(128);
-        private readonly List<float> _tracerAges = new List<float>(128);
-        private readonly List<GameObject> _rockets = new List<GameObject>(32);
+        private readonly List<PuffEntry> _puffs = new List<PuffEntry>(140);
+        private readonly List<ShockwaveEntry> _shockwaves = new List<ShockwaveEntry>(24);
+        private readonly List<GameObject> _rockets = new List<GameObject>(48);
+        private readonly Dictionary<uint, Material> _cachedLitMaterials = new Dictionary<uint, Material>(64);
+        private readonly Dictionary<uint, Material> _cachedUnlitMaterials = new Dictionary<uint, Material>(64);
 
         private Shader _fireSmokeShader;
         private Shader _decalShader;
         private Shader _unlitShader;
         private Shader _litShader;
+
+        private Mesh _tracerMesh;
+        private Material[] _tracerMats;
+        private Mesh _muzzleMesh;
+        private Material _muzzleMat;
+        private Mesh _ringMesh;
+        private Material _rocketMat;
+
         private Light _boomLight;
         private float _boomLightTimer;
+        private Light _muzzleLight;
+        private float _muzzleLightTimer;
         private CrowdRenderer _crowds;
 
         public void Initialize(CrowdRenderer crowds)
@@ -61,27 +107,53 @@ namespace DeadTide.Unity
             _unlitShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
             _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
 
+            _tracerMesh = BuildUnitCubeMesh();
+            _tracerMats = new[]
+            {
+                MakeHdrInstancedMat(new Color(1.0f, 0.84f, 0.42f) * 2.5f), // Gold
+                MakeHdrInstancedMat(new Color(1.0f, 0.56f, 0.16f) * 2.8f), // Rapid orange
+                MakeHdrInstancedMat(new Color(1.0f, 0.28f, 0.24f) * 3.0f)  // Hollow-point crimson
+            };
+
+            _muzzleMesh = BuildMuzzleStarMesh();
+            _muzzleMat = MakeHdrInstancedMat(new Color(1.0f, 0.86f, 0.45f) * 3.2f);
+            _ringMesh = BuildRingMesh(32, 0.68f, 1.0f);
+
+            _rocketMat = new Material(_litShader);
+            _rocketMat.SetColor("_BaseColor", new Color(0.95f, 0.35f, 0.12f));
+            _rocketMat.EnableKeyword("_EMISSION");
+            _rocketMat.SetColor("_EmissionColor", new Color(2.2f, 0.72f, 0.18f));
+
             var lightGo = new GameObject("ExplosionFlashLight");
             lightGo.transform.SetParent(transform, false);
             _boomLight = lightGo.AddComponent<Light>();
             _boomLight.type = LightType.Point;
-            _boomLight.color = new Color(1f, 0.62f, 0.25f);
-            _boomLight.range = 32f;
+            _boomLight.color = new Color(1f, 0.58f, 0.22f);
+            _boomLight.range = 38f;
             _boomLight.intensity = 0f;
+
+            var mLightGo = new GameObject("SquadMuzzleLight");
+            mLightGo.transform.SetParent(transform, false);
+            _muzzleLight = mLightGo.AddComponent<Light>();
+            _muzzleLight.type = LightType.Point;
+            _muzzleLight.color = new Color(1f, 0.82f, 0.42f);
+            _muzzleLight.range = 16f;
+            _muzzleLight.intensity = 0f;
         }
 
         public void ClearAll()
         {
+            _tracers.Clear();
+            _muzzles.Clear();
             foreach (var c in _chunks) if (c.Go != null) Destroy(c.Go);
             foreach (var d in _decals) if (d.Go != null) Destroy(d.Go);
             foreach (var p in _puffs) if (p.Go != null) Destroy(p.Go);
-            foreach (var t in _tracers) if (t != null) Destroy(t);
+            foreach (var s in _shockwaves) if (s.Go != null) Destroy(s.Go);
             foreach (var r in _rockets) if (r != null) Destroy(r);
             _chunks.Clear();
             _decals.Clear();
             _puffs.Clear();
-            _tracers.Clear();
-            _tracerAges.Clear();
+            _shockwaves.Clear();
             _rockets.Clear();
         }
 
@@ -102,14 +174,20 @@ namespace DeadTide.Unity
                     case SimEventType.ShotTracer:
                         SpawnTracer(pos, endOrDir, col, ev.Magnitude);
                         break;
+                    case SimEventType.MuzzleFlash:
+                        SpawnMuzzleFlash(pos, endOrDir, ev.Magnitude);
+                        break;
                     case SimEventType.FlameJet:
                         SpawnPuff(pos, new Vector3(Random.Range(-0.8f, 0.8f), Random.Range(0.4f, 1.3f), 16f), 0.35f, 1.25f, 0.36f, col, true);
                         break;
                     case SimEventType.Explosion:
                         SpawnExplosion(pos, ev.Magnitude);
                         break;
+                    case SimEventType.BarrelExplode:
+                        SpawnBarrelExplosion(pos, ev.Magnitude);
+                        break;
                     case SimEventType.ShockwaveRing:
-                        SpawnPuff(new Vector3(pos.x, 0.12f, pos.z), Vector3.zero, 0.5f, ev.Magnitude * 1.4f, 0.35f, col, true);
+                        SpawnShockwaveRing(pos, ev.Magnitude, col);
                         break;
                     case SimEventType.ScorchDecal:
                         SpawnDecal(pos, ev.Magnitude, new Color(0.06f, 0.06f, 0.07f, 0.85f), false);
@@ -125,6 +203,9 @@ namespace DeadTide.Unity
                         break;
                     case SimEventType.RagdollBlast:
                         if (gore) SpawnParticleChunks(pos, endOrDir, col, 14, 6.5f, 0.2f, false);
+                        break;
+                    case SimEventType.GatePass:
+                        SpawnParticleChunks(pos, new Vector3(0f, 1.8f, 1.5f), col, 12, 6.0f, 0.18f, true);
                         break;
                     case SimEventType.ArcadeSparkBurst:
                     case SimEventType.EnergyDissolve:
@@ -147,27 +228,38 @@ namespace DeadTide.Unity
 
             SyncRocketVisuals(sim);
             UpdateRuntimeEffects(dt);
+            RenderInstancedBatches();
         }
 
         private void SpawnTracer(Vector3 start, Vector3 end, Color col, float scale)
         {
-            if (_tracers.Count > 120) return;
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = "Tracer";
-            go.transform.SetParent(transform, false);
-            Destroy(go.GetComponent<Collider>());
+            if (_tracers.Count >= 512) return;
             Vector3 mid = (start + end) * 0.5f;
             Vector3 dir = end - start;
-            float len = Mathf.Max(0.45f, dir.magnitude);
-            go.transform.position = mid;
-            if (dir.sqrMagnitude > 1e-4f) go.transform.rotation = Quaternion.LookRotation(dir.normalized);
-            go.transform.localScale = new Vector3(0.06f * scale, 0.06f * scale, len);
+            float len = Mathf.Max(0.55f, dir.magnitude);
+            Quaternion rot = dir.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(dir.normalized) : Quaternion.identity;
+            Matrix4x4 mat = Matrix4x4.TRS(mid, rot, new Vector3(0.065f * scale, 0.065f * scale, len));
 
-            var mat = new Material(_unlitShader);
-            mat.SetColor("_BaseColor", col * 2.2f);
-            go.GetComponent<MeshRenderer>().sharedMaterial = mat;
-            _tracers.Add(go);
-            _tracerAges.Add(0.065f);
+            int bucket = (col.r > 0.9f && col.g < 0.4f) ? 2 : (col.g < 0.72f ? 1 : 0);
+            _tracers.Add(new TracerInstance { Matrix = mat, ColorBucket = bucket, Life = 0.055f });
+        }
+
+        private void SpawnMuzzleFlash(Vector3 pos, Vector3 dir, float scale)
+        {
+            if (_muzzles.Count < 120)
+            {
+                Quaternion rot = dir.sqrMagnitude > 1e-4f
+                    ? Quaternion.LookRotation(dir.normalized) * Quaternion.Euler(0f, 0f, Random.Range(0f, 180f))
+                    : Quaternion.identity;
+                Matrix4x4 mat = Matrix4x4.TRS(pos, rot, Vector3.one * (0.38f * scale));
+                _muzzles.Add(new MuzzleInstance { Matrix = mat, Life = 0.045f });
+            }
+            if (_muzzleLight != null)
+            {
+                _muzzleLight.transform.position = pos + Vector3.up * 0.4f;
+                _muzzleLight.intensity = 9.5f;
+                _muzzleLightTimer = 0.055f;
+            }
         }
 
         private void SpawnExplosion(Vector3 pos, float magnitude)
@@ -181,14 +273,68 @@ namespace DeadTide.Unity
             if (_boomLight != null)
             {
                 _boomLight.transform.position = pos + Vector3.up * 1.4f;
-                _boomLight.intensity = 28f * magnitude;
+                _boomLight.intensity = Mathf.Max(_boomLight.intensity, 28f * magnitude);
                 _boomLightTimer = 0.22f;
             }
         }
 
+        private void SpawnBarrelExplosion(Vector3 pos, float magnitude)
+        {
+            for (int i = 0; i < 7; i++)
+            {
+                Vector3 vel = new Vector3(Random.Range(-3.2f, 3.2f), Random.Range(2.4f, 6.2f), Random.Range(-3.2f, 3.2f));
+                SpawnPuff(pos, vel, 0.7f * magnitude, 3.2f * magnitude, 0.58f, Color.white, true);
+                SpawnPuff(pos + Vector3.up * 0.4f, vel * 0.72f, 0.9f * magnitude, 4.8f * magnitude, 1.45f, new Color(0.28f, 0.26f, 0.28f, 0.85f), false);
+            }
+            SpawnParticleChunks(pos + Vector3.up * 0.5f, Vector3.up, new Color(1f, 0.55f, 0.14f), 14, 9.5f, 0.18f, true);
+            if (_boomLight != null)
+            {
+                _boomLight.transform.position = pos + Vector3.up * 1.8f;
+                _boomLight.intensity = 44f;
+                _boomLightTimer = 0.28f;
+            }
+        }
+
+        private void SpawnShockwaveRing(Vector3 pos, float maxRadius, Color col)
+        {
+            if (_shockwaves.Count >= 22)
+            {
+                if (_shockwaves[0].Go != null) Destroy(_shockwaves[0].Go);
+                _shockwaves.RemoveAt(0);
+            }
+            var go = new GameObject("ShockwaveRing");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(pos.x, 0.06f, pos.z);
+            go.transform.localScale = Vector3.one * 0.4f;
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = _ringMesh;
+            var mat = new Material(_unlitShader);
+            mat.SetFloat("_Surface", 1f);
+            mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)BlendMode.One);
+            mat.SetInt("_ZWrite", 0);
+            mat.renderQueue = 3000;
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetColor("_BaseColor", col * 2.2f);
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+
+            _shockwaves.Add(new ShockwaveEntry
+            {
+                Go = go,
+                Mat = mat,
+                Age = 0f,
+                Life = 0.42f,
+                MaxRadius = Mathf.Max(1.5f, maxRadius),
+                BaseColor = col * 2.2f
+            });
+        }
+
         private void SpawnPuff(Vector3 pos, Vector3 vel, float startScale, float endScale, float life, Color col, bool isFire)
         {
-            if (_puffs.Count >= 110)
+            if (_puffs.Count >= 130)
             {
                 if (_puffs[0].Go != null) Destroy(_puffs[0].Go);
                 _puffs.RemoveAt(0);
@@ -209,7 +355,7 @@ namespace DeadTide.Unity
             {
                 Go = go,
                 Mat = mat,
-                Vel = vel,
+                MoveVel = vel,
                 Age = 0f,
                 Life = life,
                 StartScale = startScale,
@@ -264,15 +410,16 @@ namespace DeadTide.Unity
 
         private void SpawnParticleChunks(Vector3 pos, Vector3 dir, Color col, int count, float speed, float size, bool emissive)
         {
+            Vector3 dNorm = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector3.up;
             for (int i = 0; i < count; i++)
             {
-                Vector3 vel = dir.normalized * speed * Random.Range(0.4f, 1.2f) +
+                Vector3 vel = dNorm * speed * Random.Range(0.4f, 1.2f) +
                               new Vector3(Random.Range(-1f, 1f), Random.Range(0.3f, 1.3f), Random.Range(-1f, 1f)) * speed * 0.6f;
                 SpawnPhysicsChunk(pos, vel, col, size, null, emissive);
             }
         }
 
-        private void SpawnPhysicsChunk(Vector3 pos, Vector3 velocity, Color col, float scale, Mesh customMesh, bool emissive)
+        private void SpawnPhysicsChunk(Vector3 pos, Vector3 initVel, Color col, float scale, Mesh customMesh, bool emissive)
         {
             if (_chunks.Count >= 88)
             {
@@ -284,23 +431,43 @@ namespace DeadTide.Unity
             go.transform.SetParent(transform, false);
             go.transform.position = pos;
             go.transform.localScale = Vector3.one * scale;
+            MeshFilter mf = go.GetComponent<MeshFilter>();
             if (customMesh != null)
             {
-                go.GetComponent<MeshFilter>().sharedMesh = customMesh;
+                mf.sharedMesh = customMesh;
                 go.transform.localScale = Vector3.one * (scale * 3.5f);
             }
 
-            var mat = new Material(emissive ? _unlitShader : _litShader);
-            mat.SetColor("_BaseColor", emissive ? col * 1.8f : col);
             MeshRenderer mr = go.GetComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
+            mr.sharedMaterial = GetCachedColorMaterial(col, emissive);
 
             Rigidbody rb = go.AddComponent<Rigidbody>();
             rb.mass = 1f;
-            rb.linearVelocity = velocity;
+            rb.linearVelocity = initVel;
             rb.angularVelocity = Random.insideUnitSphere * 12f;
 
-            _chunks.Add(new PhysicsChunk { Go = go, Rb = rb, Mr = mr, Life = 2.6f });
+            _chunks.Add(new PhysicsChunk { Go = go, Rb = rb, Mf = mf, Mr = mr, Life = 2.6f });
+        }
+
+        private Material GetCachedColorMaterial(Color col, bool emissive)
+        {
+            Color32 c32 = col;
+            uint key = (uint)((c32.r >> 4) | ((c32.g >> 4) << 4) | ((c32.b >> 4) << 8) | (emissive ? 4096 : 0));
+            Dictionary<uint, Material> pool = emissive ? _cachedUnlitMaterials : _cachedLitMaterials;
+            if (!pool.TryGetValue(key, out Material mat))
+            {
+                mat = new Material(emissive ? _unlitShader : _litShader);
+                mat.SetColor("_BaseColor", emissive ? col * 1.9f : col);
+                pool[key] = mat;
+            }
+            return mat;
+        }
+
+        private Material MakeHdrInstancedMat(Color hdrColor)
+        {
+            var m = new Material(_unlitShader) { enableInstancing = true };
+            m.SetColor("_BaseColor", hdrColor);
+            return m;
         }
 
         private void SyncRocketVisuals(CombatSimulation sim)
@@ -317,11 +484,7 @@ namespace DeadTide.Unity
                     rGo.transform.SetParent(transform, false);
                     rGo.transform.localScale = new Vector3(0.14f, 0.35f, 0.14f);
                     Destroy(rGo.GetComponent<Collider>());
-                    var rMat = new Material(_litShader);
-                    rMat.SetColor("_BaseColor", new Color(0.95f, 0.35f, 0.12f));
-                    rMat.EnableKeyword("_EMISSION");
-                    rMat.SetColor("_EmissionColor", new Color(1.8f, 0.6f, 0.15f));
-                    rGo.GetComponent<MeshRenderer>().sharedMaterial = rMat;
+                    rGo.GetComponent<MeshRenderer>().sharedMaterial = _rocketMat;
                     _rockets.Add(rGo);
                 }
                 GameObject vis = _rockets[rocketCount++];
@@ -337,19 +500,46 @@ namespace DeadTide.Unity
             if (_boomLightTimer > 0f && _boomLight != null)
             {
                 _boomLightTimer = Mathf.Max(0f, _boomLightTimer - dt);
-                if (_boomLightTimer <= 0f) _boomLight.intensity = 0f;
-                else _boomLight.intensity = Mathf.Lerp(0f, _boomLight.intensity, dt * 8f);
+                _boomLight.intensity = _boomLightTimer <= 0f ? 0f : Mathf.Lerp(0f, _boomLight.intensity, dt * 8f);
+            }
+            if (_muzzleLightTimer > 0f && _muzzleLight != null)
+            {
+                _muzzleLightTimer = Mathf.Max(0f, _muzzleLightTimer - dt);
+                if (_muzzleLightTimer <= 0f) _muzzleLight.intensity = 0f;
             }
 
             for (int i = _tracers.Count - 1; i >= 0; i--)
             {
-                _tracerAges[i] -= dt;
-                if (_tracerAges[i] <= 0f)
+                TracerInstance t = _tracers[i];
+                t.Life -= dt;
+                if (t.Life <= 0f) _tracers.RemoveAt(i);
+                else _tracers[i] = t;
+            }
+
+            for (int i = _muzzles.Count - 1; i >= 0; i--)
+            {
+                MuzzleInstance m = _muzzles[i];
+                m.Life -= dt;
+                if (m.Life <= 0f) _muzzles.RemoveAt(i);
+                else _muzzles[i] = m;
+            }
+
+            for (int i = _shockwaves.Count - 1; i >= 0; i--)
+            {
+                ShockwaveEntry s = _shockwaves[i];
+                s.Age += dt;
+                float u = Mathf.Clamp01(s.Age / s.Life);
+                if (u >= 1f)
                 {
-                    if (_tracers[i] != null) Destroy(_tracers[i]);
-                    _tracers.RemoveAt(i);
-                    _tracerAges.RemoveAt(i);
+                    if (s.Go != null) Destroy(s.Go);
+                    _shockwaves.RemoveAt(i);
+                    continue;
                 }
+                float r = Mathf.Lerp(0.45f, s.MaxRadius, Mathf.Sqrt(u));
+                s.Go.transform.localScale = new Vector3(r, 1f, r);
+                Color c = s.BaseColor;
+                c.a = (1f - u) * 0.9f;
+                s.Mat.SetColor("_BaseColor", c);
             }
 
             Camera cam = Camera.main;
@@ -364,7 +554,7 @@ namespace DeadTide.Unity
                     _puffs.RemoveAt(i);
                     continue;
                 }
-                p.Go.transform.position += p.Vel * dt;
+                p.Go.transform.position += p.MoveVel * dt;
                 p.Go.transform.localScale = Vector3.one * Mathf.Lerp(p.StartScale, p.EndScale, u);
                 if (cam != null) p.Go.transform.rotation = cam.transform.rotation;
                 p.Mat.SetFloat("_Age", u);
@@ -406,6 +596,86 @@ namespace DeadTide.Unity
                     _chunks.RemoveAt(i);
                 }
             }
+        }
+
+        private void RenderInstancedBatches()
+        {
+            for (int b = 0; b < 3; b++) _tracerBuckets[b].Clear();
+            for (int i = 0; i < _tracers.Count; i++)
+            {
+                _tracerBuckets[_tracers[i].ColorBucket].Add(_tracers[i].Matrix);
+            }
+            for (int b = 0; b < 3; b++)
+            {
+                if (_tracerBuckets[b].Count == 0) continue;
+                var rp = new RenderParams(_tracerMats[b])
+                {
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false
+                };
+                Graphics.RenderMeshInstanced(rp, _tracerMesh, 0, _tracerBuckets[b]);
+            }
+
+            if (_muzzles.Count > 0)
+            {
+                _muzzleMatrices.Clear();
+                for (int i = 0; i < _muzzles.Count; i++) _muzzleMatrices.Add(_muzzles[i].Matrix);
+                var mrp = new RenderParams(_muzzleMat)
+                {
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false
+                };
+                Graphics.RenderMeshInstanced(mrp, _muzzleMesh, 0, _muzzleMatrices);
+            }
+        }
+
+        private static Mesh BuildUnitCubeMesh()
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Mesh m = Instantiate(go.GetComponent<MeshFilter>().sharedMesh);
+            Destroy(go);
+            return m;
+        }
+
+        private static Mesh BuildMuzzleStarMesh()
+        {
+            var m = new Mesh { name = "MuzzleStar" };
+            m.vertices = new[]
+            {
+                new Vector3(-0.5f, 0f, -0.5f), new Vector3(0.5f, 0f, -0.5f),
+                new Vector3(0.5f, 0f, 0.5f),   new Vector3(-0.5f, 0f, 0.5f),
+                new Vector3(0f, -0.5f, -0.5f), new Vector3(0f, 0.5f, -0.5f),
+                new Vector3(0f, 0.5f, 0.5f),   new Vector3(0f, -0.5f, 0.5f),
+            };
+            m.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+            m.RecalculateNormals();
+            return m;
+        }
+
+        private static Mesh BuildRingMesh(int segs, float innerR, float outerR)
+        {
+            var m = new Mesh { name = "ShockwaveRingMesh" };
+            var verts = new Vector3[(segs + 1) * 2];
+            var tris = new int[segs * 6];
+            for (int i = 0; i <= segs; i++)
+            {
+                float a = (i / (float)segs) * Mathf.PI * 2f;
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+                verts[i * 2] = new Vector3(c * innerR, 0f, s * innerR);
+                verts[i * 2 + 1] = new Vector3(c * outerR, 0f, s * outerR);
+                if (i < segs)
+                {
+                    int b = i * 2;
+                    int t = i * 6;
+                    tris[t + 0] = b; tris[t + 1] = b + 1; tris[t + 2] = b + 3;
+                    tris[t + 3] = b; tris[t + 4] = b + 3; tris[t + 5] = b + 2;
+                }
+            }
+            m.vertices = verts;
+            m.triangles = tris;
+            m.RecalculateNormals();
+            return m;
         }
     }
 }
