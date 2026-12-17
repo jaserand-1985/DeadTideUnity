@@ -19,6 +19,7 @@ namespace DeadTide.Unity
             public Text RightText;
             public Transform LeftLabelTf;
             public Transform RightLabelTf;
+            public readonly List<Material> OwnedMaterials = new List<Material>(2);
         }
 
         private sealed class CrateVisual
@@ -30,6 +31,7 @@ namespace DeadTide.Unity
             public Transform FloatingIcon;
             public Transform HaloRing;
             public Color BaseColor;
+            public readonly List<Material> OwnedMaterials = new List<Material>(3);
         }
 
         private sealed class BarrelVisual
@@ -38,6 +40,7 @@ namespace DeadTide.Unity
             public Renderer[] Renderers;
             public MeshRenderer DangerRing;
             public Text Label;
+            public readonly List<Material> OwnedMaterials = new List<Material>(2);
         }
 
         private sealed class TokenVisual
@@ -46,6 +49,7 @@ namespace DeadTide.Unity
             public Transform Disc;
             public MeshRenderer Beam;
             public Transform Ring;
+            public readonly List<Material> OwnedMaterials = new List<Material>(3);
         }
 
         private readonly Dictionary<int, GateVisual> _gates = new Dictionary<int, GateVisual>();
@@ -57,6 +61,7 @@ namespace DeadTide.Unity
         private Shader _holoShader;
         private Shader _litShader;
         private Shader _unlitShader;
+        private Material _gatePostMat;
         private MaterialPropertyBlock _mpb;
         private Font _uiFont;
 
@@ -66,16 +71,26 @@ namespace DeadTide.Unity
             _holoShader = Shader.Find(HoloGateShaderName) ?? Shader.Find("Universal Render Pipeline/Unlit");
             _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             _unlitShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            _gatePostMat = new Material(_litShader);
+            _gatePostMat.SetColor("_BaseColor", new Color(0.18f, 0.22f, 0.30f));
+            _gatePostMat.SetFloat("_Metallic", 0.65f);
+            _gatePostMat.SetFloat("_Smoothness", 0.55f);
             _mpb = new MaterialPropertyBlock();
             _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         }
 
+        private void OnDestroy()
+        {
+            ClearAll();
+            if (_gatePostMat != null) Destroy(_gatePostMat);
+        }
+
         public void ClearAll()
         {
-            foreach (var g in _gates.Values) if (g.Root != null) Destroy(g.Root);
-            foreach (var c in _crates.Values) if (c.Root != null) Destroy(c.Root);
-            foreach (var b in _barrels.Values) if (b.Root != null) Destroy(b.Root);
-            foreach (var t in _tokens.Values) if (t.Root != null) Destroy(t.Root);
+            foreach (var g in _gates.Values) { DestroyOwnedMaterials(g.OwnedMaterials); if (g.Root != null) Destroy(g.Root); }
+            foreach (var c in _crates.Values) { DestroyOwnedMaterials(c.OwnedMaterials); if (c.Root != null) Destroy(c.Root); }
+            foreach (var b in _barrels.Values) { DestroyOwnedMaterials(b.OwnedMaterials); if (b.Root != null) Destroy(b.Root); }
+            foreach (var t in _tokens.Values) { DestroyOwnedMaterials(t.OwnedMaterials); if (t.Root != null) Destroy(t.Root); }
             _gates.Clear();
             _crates.Clear();
             _barrels.Clear();
@@ -110,7 +125,7 @@ namespace DeadTide.Unity
                 UpdatePanelVisual(vis.RightRenderer, vis.RightText, vis.RightLabelTf, g.Right);
             }
 
-            RemoveStale(_gates, activeIds, v => v.Root);
+            RemoveStale(_gates, activeIds, v => v.Root, v => v.OwnedMaterials);
         }
 
         private void UpdatePanelVisual(MeshRenderer mr, Text txt, Transform labelTf, GatePanelState p)
@@ -141,11 +156,6 @@ namespace DeadTide.Unity
             root.transform.SetParent(transform, false);
             root.transform.position = new Vector3(0f, 0f, g.Z);
 
-            var postMat = new Material(_litShader);
-            postMat.SetColor("_BaseColor", new Color(0.18f, 0.22f, 0.30f));
-            postMat.SetFloat("_Metallic", 0.65f);
-            postMat.SetFloat("_Smoothness", 0.55f);
-
             float[] postXs = { -GameCatalog.RoadHalfWidth + 0.18f, 0f, GameCatalog.RoadHalfWidth - 0.18f };
             for (int i = 0; i < postXs.Length; i++)
             {
@@ -154,7 +164,7 @@ namespace DeadTide.Unity
                 p.transform.localPosition = new Vector3(postXs[i], 1.85f, 0f);
                 p.transform.localScale = new Vector3(0.20f, 3.7f, 0.22f);
                 Destroy(p.GetComponent<Collider>());
-                p.GetComponent<MeshRenderer>().sharedMaterial = postMat;
+                p.GetComponent<MeshRenderer>().sharedMaterial = _gatePostMat;
             }
 
             var bar = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -162,15 +172,15 @@ namespace DeadTide.Unity
             bar.transform.localPosition = new Vector3(0f, 3.75f, 0f);
             bar.transform.localScale = new Vector3(GameCatalog.RoadWidth, 0.22f, 0.26f);
             Destroy(bar.GetComponent<Collider>());
-            bar.GetComponent<MeshRenderer>().sharedMaterial = postMat;
+            bar.GetComponent<MeshRenderer>().sharedMaterial = _gatePostMat;
 
             var vis = new GateVisual { Root = root };
-            CreateGatePanel(root.transform, g.Left.CenterX, out vis.LeftRenderer, out vis.LeftText, out vis.LeftLabelTf);
-            CreateGatePanel(root.transform, g.Right.CenterX, out vis.RightRenderer, out vis.RightText, out vis.RightLabelTf);
+            CreateGatePanel(root.transform, g.Left.CenterX, vis.OwnedMaterials, out vis.LeftRenderer, out vis.LeftText, out vis.LeftLabelTf);
+            CreateGatePanel(root.transform, g.Right.CenterX, vis.OwnedMaterials, out vis.RightRenderer, out vis.RightText, out vis.RightLabelTf);
             return vis;
         }
 
-        private void CreateGatePanel(Transform parent, float cx, out MeshRenderer mr, out Text txt, out Transform labelTf)
+        private void CreateGatePanel(Transform parent, float cx, List<Material> ownedMats, out MeshRenderer mr, out Text txt, out Transform labelTf)
         {
             var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
             quad.transform.SetParent(parent, false);
@@ -178,7 +188,9 @@ namespace DeadTide.Unity
             quad.transform.localScale = new Vector3(GameCatalog.RoadHalfWidth - 0.55f, 2.0f, 1f);
             Destroy(quad.GetComponent<Collider>());
             mr = quad.GetComponent<MeshRenderer>();
-            mr.sharedMaterial = new Material(_holoShader);
+            var mat = new Material(_holoShader);
+            ownedMats.Add(mat);
+            mr.sharedMaterial = mat;
 
             txt = CreateWorldText(parent, "GateNumber", new Vector3(cx, 2.52f, -0.09f), 0.0155f, 118, new Vector2(360f, 180f), out labelTf);
         }
@@ -229,7 +241,7 @@ namespace DeadTide.Unity
                 }
             }
 
-            RemoveStale(_crates, activeIds, v => v.Root);
+            RemoveStale(_crates, activeIds, v => v.Root, v => v.OwnedMaterials);
         }
 
         private CrateVisual CreateCrateVisual(CrateState c)
@@ -239,6 +251,7 @@ namespace DeadTide.Unity
 
             var root = new GameObject($"Crate_{c.Id}");
             root.transform.SetParent(transform, false);
+            var ownedMats = new List<Material>(4);
 
             GameObject prefab = c.IsMega ? _catalog?.MegaCache : _catalog?.SupplyCrate;
             Renderer[] rends;
@@ -258,8 +271,10 @@ namespace DeadTide.Unity
                 box.transform.localScale = Vector3.one * c.Size;
                 Destroy(box.GetComponent<Collider>());
                 MeshRenderer boxMr = box.GetComponent<MeshRenderer>();
-                boxMr.sharedMaterial = new Material(_litShader);
-                boxMr.sharedMaterial.SetColor("_BaseColor", c.IsMega ? new Color(0.95f, 0.72f, 0.14f) : new Color(0.48f, 0.31f, 0.16f));
+                var boxMat = new Material(_litShader);
+                boxMat.SetColor("_BaseColor", c.IsMega ? new Color(0.95f, 0.72f, 0.14f) : new Color(0.48f, 0.31f, 0.16f));
+                ownedMats.Add(boxMat);
+                boxMr.sharedMaterial = boxMat;
                 rends = new Renderer[] { boxMr };
             }
 
@@ -269,8 +284,10 @@ namespace DeadTide.Unity
             ring.transform.localScale = new Vector3(c.Size * 1.55f, 0.02f, c.Size * 1.55f);
             Destroy(ring.GetComponent<Collider>());
             MeshRenderer ringMr = ring.GetComponent<MeshRenderer>();
-            ringMr.sharedMaterial = new Material(_unlitShader);
-            ringMr.sharedMaterial.SetColor("_BaseColor", col);
+            var ringMat = new Material(_unlitShader);
+            ringMat.SetColor("_BaseColor", col);
+            ownedMats.Add(ringMat);
+            ringMr.sharedMaterial = ringMat;
 
             Text txt = CreateWorldText(root.transform, "CrateLabel", new Vector3(0f, 0.08f, -c.Size * 0.58f),
                 0.0085f, 52, new Vector2(240f, 150f), out _);
@@ -294,7 +311,9 @@ namespace DeadTide.Unity
                 halo.transform.localPosition = new Vector3(0f, c.Size * 1.05f, 0f);
                 halo.transform.localScale = new Vector3(1.1f, 0.02f, 1.1f);
                 Destroy(halo.GetComponent<Collider>());
-                halo.GetComponent<MeshRenderer>().sharedMaterial = CreateTranslucentUnlitMat(new Color(col.r * 1.4f, col.g * 1.4f, col.b * 1.4f, 0.45f));
+                var haloMat = CreateTranslucentUnlitMat(new Color(col.r * 1.4f, col.g * 1.4f, col.b * 1.4f, 0.45f));
+                ownedMats.Add(haloMat);
+                halo.GetComponent<MeshRenderer>().sharedMaterial = haloMat;
                 haloTf = halo.transform;
             }
             else if (c.Loot == PowerUpId.WeaponRocket || c.Loot == PowerUpId.WeaponShotgun || c.Loot == PowerUpId.WeaponFlamer || c.IsMega)
@@ -308,11 +327,12 @@ namespace DeadTide.Unity
                 iconMat.SetColor("_BaseColor", col);
                 iconMat.EnableKeyword("_EMISSION");
                 iconMat.SetColor("_EmissionColor", col * 1.8f);
+                ownedMats.Add(iconMat);
                 icon.GetComponent<MeshRenderer>().sharedMaterial = iconMat;
                 iconTf = icon.transform;
             }
 
-            return new CrateVisual
+            var cv = new CrateVisual
             {
                 Root = root,
                 BoxRenderers = rends,
@@ -322,6 +342,8 @@ namespace DeadTide.Unity
                 HaloRing = haloTf,
                 BaseColor = col
             };
+            cv.OwnedMaterials.AddRange(ownedMats);
+            return cv;
         }
 
         private void SyncBarrels(CombatSimulation sim, float time)
@@ -352,13 +374,14 @@ namespace DeadTide.Unity
                 }
             }
 
-            RemoveStale(_barrels, activeIds, v => v.Root);
+            RemoveStale(_barrels, activeIds, v => v.Root, v => v.OwnedMaterials);
         }
 
         private BarrelVisual CreateBarrelVisual(BarrelState b)
         {
             var root = new GameObject($"Barrel_{b.Id}");
             root.transform.SetParent(transform, false);
+            var ownedMats = new List<Material>(2);
 
             Renderer[] rends;
             if (_catalog != null && _catalog.ExplosiveBarrel != null)
@@ -379,6 +402,7 @@ namespace DeadTide.Unity
                 Destroy(cyl.GetComponent<Collider>());
                 var mat = new Material(_litShader);
                 mat.SetColor("_BaseColor", new Color(0.90f, 0.14f, 0.10f));
+                ownedMats.Add(mat);
                 MeshRenderer mr = cyl.GetComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
                 rends = new Renderer[] { mr };
@@ -390,12 +414,16 @@ namespace DeadTide.Unity
             ring.transform.localScale = new Vector3(2.2f, 0.015f, 2.2f);
             Destroy(ring.GetComponent<Collider>());
             MeshRenderer ringMr = ring.GetComponent<MeshRenderer>();
-            ringMr.sharedMaterial = CreateTranslucentUnlitMat(new Color(1.0f, 0.34f, 0.08f, 0.48f));
+            var dMat = CreateTranslucentUnlitMat(new Color(1.0f, 0.34f, 0.08f, 0.48f));
+            ownedMats.Add(dMat);
+            ringMr.sharedMaterial = dMat;
 
             Text lbl = CreateWorldText(root.transform, "BarrelTag", new Vector3(0f, 1.72f, 0f), 0.0085f, 52, new Vector2(180f, 80f), out _);
             lbl.color = new Color(1f, 0.85f, 0.25f);
 
-            return new BarrelVisual { Root = root, Renderers = rends, DangerRing = ringMr, Label = lbl };
+            var bv = new BarrelVisual { Root = root, Renderers = rends, DangerRing = ringMr, Label = lbl };
+            bv.OwnedMaterials.AddRange(ownedMats);
+            return bv;
         }
 
         private void SyncTokens(CombatSimulation sim, float time)
@@ -418,7 +446,7 @@ namespace DeadTide.Unity
                 vis.Ring.localScale = new Vector3(1.6f * pulse, 0.02f, 1.6f * pulse);
             }
 
-            RemoveStale(_tokens, activeIds, v => v.Root);
+            RemoveStale(_tokens, activeIds, v => v.Root, v => v.OwnedMaterials);
         }
 
         private TokenVisual CreateTokenVisual(TokenState t)
@@ -427,6 +455,7 @@ namespace DeadTide.Unity
             Color col = DeadTideApp.ToColor(def.Color);
             var root = new GameObject($"Token_{t.Id}");
             root.transform.SetParent(transform, false);
+            var ownedMats = new List<Material>(3);
 
             var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             disc.transform.SetParent(root.transform, false);
@@ -436,6 +465,7 @@ namespace DeadTide.Unity
             discMat.SetColor("_BaseColor", col);
             discMat.EnableKeyword("_EMISSION");
             discMat.SetColor("_EmissionColor", col * 2.2f);
+            ownedMats.Add(discMat);
             disc.GetComponent<MeshRenderer>().sharedMaterial = discMat;
 
             var beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -444,20 +474,26 @@ namespace DeadTide.Unity
             beam.transform.localScale = new Vector3(0.9f, 3.5f, 0.9f);
             Destroy(beam.GetComponent<Collider>());
             MeshRenderer beamMr = beam.GetComponent<MeshRenderer>();
-            beamMr.sharedMaterial = CreateTranslucentUnlitMat(new Color(col.r, col.g, col.b, 0.24f));
+            var beamMat = CreateTranslucentUnlitMat(new Color(col.r, col.g, col.b, 0.24f));
+            ownedMats.Add(beamMat);
+            beamMr.sharedMaterial = beamMat;
 
             var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             ring.transform.SetParent(root.transform, false);
             ring.transform.localPosition = new Vector3(0f, 0.04f, 0f);
             ring.transform.localScale = new Vector3(1.6f, 0.02f, 1.6f);
             Destroy(ring.GetComponent<Collider>());
-            ring.GetComponent<MeshRenderer>().sharedMaterial = CreateTranslucentUnlitMat(new Color(col.r, col.g, col.b, 0.55f));
+            var ringMat = CreateTranslucentUnlitMat(new Color(col.r, col.g, col.b, 0.55f));
+            ownedMats.Add(ringMat);
+            ring.GetComponent<MeshRenderer>().sharedMaterial = ringMat;
 
             Text lbl = CreateWorldText(root.transform, "TokenLabel", new Vector3(0f, 2.35f, 0f), 0.0085f, 44, new Vector2(260f, 90f), out _);
             lbl.text = def.ShortLabel;
             lbl.color = col;
 
-            return new TokenVisual { Root = root, Disc = disc.transform, Beam = beamMr, Ring = ring.transform };
+            var tv = new TokenVisual { Root = root, Disc = disc.transform, Beam = beamMr, Ring = ring.transform };
+            tv.OwnedMaterials.AddRange(ownedMats);
+            return tv;
         }
 
         private Material CreateTranslucentUnlitMat(Color col)
@@ -515,13 +551,24 @@ namespace DeadTide.Unity
             return t;
         }
 
-        private static void RemoveStale<T>(Dictionary<int, T> dict, HashSet<int> activeIds, System.Func<T, GameObject> getGo)
+        private static void DestroyOwnedMaterials(List<Material> mats)
+        {
+            if (mats == null) return;
+            for (int i = 0; i < mats.Count; i++)
+            {
+                if (mats[i] != null) Destroy(mats[i]);
+            }
+            mats.Clear();
+        }
+
+        private static void RemoveStale<T>(Dictionary<int, T> dict, HashSet<int> activeIds, System.Func<T, GameObject> getGo, System.Func<T, List<Material>> getMats)
         {
             var toRemove = new List<int>();
             foreach (var kv in dict)
             {
                 if (!activeIds.Contains(kv.Key))
                 {
+                    DestroyOwnedMaterials(getMats(kv.Value));
                     GameObject go = getGo(kv.Value);
                     if (go != null) Destroy(go);
                     toRemove.Add(kv.Key);

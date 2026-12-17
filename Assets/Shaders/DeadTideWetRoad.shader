@@ -78,7 +78,7 @@ Shader "DeadTide/WetRoad"
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _FORWARD_PLUS _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fog
@@ -118,7 +118,7 @@ Shader "DeadTide/WetRoad"
                 float2 worldUV = input.positionWS.xz * _Tiling.xy;
                 half3 baseCol = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, worldUV).rgb * _Tint.rgb;
                 half3 orm = SAMPLE_TEXTURE2D(_OrmMap, sampler_OrmMap, worldUV).rgb;
-                float3 tNorm = UnpackNormal(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, worldUV));
+                float3 tNorm = normalize(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, worldUV).xyz * 2.0 - 1.0);
 
                 // Macro breakup & puddle map
                 float macro = Noise2D(input.positionWS.xz * 0.09);

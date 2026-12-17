@@ -146,15 +146,42 @@ namespace DeadTide.Unity
             _tracers.Clear();
             _muzzles.Clear();
             foreach (var c in _chunks) if (c.Go != null) Destroy(c.Go);
-            foreach (var d in _decals) if (d.Go != null) Destroy(d.Go);
-            foreach (var p in _puffs) if (p.Go != null) Destroy(p.Go);
-            foreach (var s in _shockwaves) if (s.Go != null) Destroy(s.Go);
+            foreach (var d in _decals)
+            {
+                if (d.Go != null) Destroy(d.Go);
+                if (d.Mat != null) Destroy(d.Mat);
+            }
+            foreach (var p in _puffs)
+            {
+                if (p.Go != null) Destroy(p.Go);
+                if (p.Mat != null) Destroy(p.Mat);
+            }
+            foreach (var s in _shockwaves)
+            {
+                if (s.Go != null) Destroy(s.Go);
+                if (s.Mat != null) Destroy(s.Mat);
+            }
             foreach (var r in _rockets) if (r != null) Destroy(r);
             _chunks.Clear();
             _decals.Clear();
             _puffs.Clear();
             _shockwaves.Clear();
             _rockets.Clear();
+        }
+
+        private void OnDestroy()
+        {
+            ClearAll();
+            if (_tracerMats != null)
+            {
+                for (int i = 0; i < _tracerMats.Length; i++) if (_tracerMats[i] != null) Destroy(_tracerMats[i]);
+            }
+            if (_muzzleMat != null) Destroy(_muzzleMat);
+            if (_rocketMat != null) Destroy(_rocketMat);
+            foreach (var mat in _cachedLitMaterials.Values) if (mat != null) Destroy(mat);
+            foreach (var mat in _cachedUnlitMaterials.Values) if (mat != null) Destroy(mat);
+            _cachedLitMaterials.Clear();
+            _cachedUnlitMaterials.Clear();
         }
 
         public void ProcessEventsAndUpdate(CombatSimulation sim, CameraDirector cam, DeadTideAudio audio, float dt)
@@ -299,6 +326,7 @@ namespace DeadTide.Unity
         {
             if (_shockwaves.Count >= 22)
             {
+                if (_shockwaves[0].Mat != null) Destroy(_shockwaves[0].Mat);
                 if (_shockwaves[0].Go != null) Destroy(_shockwaves[0].Go);
                 _shockwaves.RemoveAt(0);
             }
@@ -336,6 +364,7 @@ namespace DeadTide.Unity
         {
             if (_puffs.Count >= 130)
             {
+                if (_puffs[0].Mat != null) Destroy(_puffs[0].Mat);
                 if (_puffs[0].Go != null) Destroy(_puffs[0].Go);
                 _puffs.RemoveAt(0);
             }
@@ -367,6 +396,7 @@ namespace DeadTide.Unity
         {
             if (_decals.Count >= 170)
             {
+                if (_decals[0].Mat != null) Destroy(_decals[0].Mat);
                 if (_decals[0].Go != null) Destroy(_decals[0].Go);
                 _decals.RemoveAt(0);
             }
@@ -531,6 +561,7 @@ namespace DeadTide.Unity
                 float u = Mathf.Clamp01(s.Age / s.Life);
                 if (u >= 1f)
                 {
+                    if (s.Mat != null) Destroy(s.Mat);
                     if (s.Go != null) Destroy(s.Go);
                     _shockwaves.RemoveAt(i);
                     continue;
@@ -550,6 +581,7 @@ namespace DeadTide.Unity
                 float u = Mathf.Clamp01(p.Age / p.Life);
                 if (u >= 1f)
                 {
+                    if (p.Mat != null) Destroy(p.Mat);
                     if (p.Go != null) Destroy(p.Go);
                     _puffs.RemoveAt(i);
                     continue;
@@ -566,6 +598,7 @@ namespace DeadTide.Unity
                 d.Age += dt;
                 if (d.Age > d.MaxAge)
                 {
+                    if (d.Mat != null) Destroy(d.Mat);
                     if (d.Go != null) Destroy(d.Go);
                     _decals.RemoveAt(i);
                     continue;

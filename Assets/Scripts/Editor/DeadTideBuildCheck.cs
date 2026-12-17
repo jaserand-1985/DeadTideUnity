@@ -1,3 +1,4 @@
+using DeadTide.Unity;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -11,6 +12,12 @@ namespace DeadTide.Editor
 
         public void OnPreprocessBuild(BuildReport report)
         {
+            if (AssetDatabase.LoadAssetAtPath<DeadTideAssetCatalog>(DeadTideBuildSetup.AssetCatalogPath) == null)
+            {
+                DeadTideBuildSetup.CreateOrUpdateAssetCatalog();
+                AssetDatabase.SaveAssets();
+            }
+
             if (!DeadTideBuildSetup.AreAllShadersIncluded())
             {
                 throw new BuildFailedException(

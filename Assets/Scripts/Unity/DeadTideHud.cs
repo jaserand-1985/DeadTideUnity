@@ -61,6 +61,8 @@ namespace DeadTide.Unity
         private Text _resultSub;
 
         private readonly List<FloatingPopup> _floatingPool = new List<FloatingPopup>(16);
+        private Sprite _whiteSprite;
+        private Sprite _roundedSprite;
         private float _bannerTimer;
         private float _squadBadgePunch;
         private int _lastSquadCount = -1;
@@ -73,6 +75,20 @@ namespace DeadTide.Unity
             _viewCam = viewCam != null ? viewCam : Camera.main;
             EnsureEventSystem();
             BuildCanvas();
+        }
+
+        private void OnDestroy()
+        {
+            if (_whiteSprite != null)
+            {
+                if (_whiteSprite.texture != null) Destroy(_whiteSprite.texture);
+                Destroy(_whiteSprite);
+            }
+            if (_roundedSprite != null)
+            {
+                if (_roundedSprite.texture != null) Destroy(_roundedSprite.texture);
+                Destroy(_roundedSprite);
+            }
         }
 
         public void ShowBanner(string title, string sub, Color col, float duration = 1.8f)
@@ -200,7 +216,8 @@ namespace DeadTide.Unity
             _bossBarRoot.SetActive(showBoss);
             if (showBoss)
             {
-                _bossNameText.text = sim.CurrentBossDef.Name + (sim.Boss.IsHopping ? " (HOPPING!)" : "");
+                string bossLabel = sim.CurrentBossDef.Name + (sim.Boss.IsHopping ? " (HOPPING!)" : "");
+                _bossNameText.text = $"{bossLabel} · {Mathf.Max(0, Mathf.CeilToInt(sim.Boss.Hp))} / {Mathf.CeilToInt(sim.Boss.MaxHp)}";
                 _bossHpFill.fillAmount = Mathf.Clamp01(sim.Boss.Hp / Mathf.Max(1f, sim.Boss.MaxHp));
             }
             _crosshairRoot.SetActive(sim.CameraMode == CameraViewMode.FirstPersonBoss && showBoss);
@@ -281,6 +298,9 @@ namespace DeadTide.Unity
 
         private void BuildCanvas()
         {
+            _whiteSprite = CreateWhiteSprite();
+            _roundedSprite = CreateRoundedRectSprite();
+
             var cGo = new GameObject("DeadTideCanvas");
             cGo.transform.SetParent(transform, false);
             _canvas = cGo.AddComponent<Canvas>();
@@ -319,7 +339,7 @@ namespace DeadTide.Unity
                 new Vector2(0.06f, 0.805f), new Vector2(0.94f, 0.855f), withOutline: true);
 
             // Sleek dark-glass control deck occupying the lower half
-            GameObject deck = CreatePanel(_menuRoot.transform, "MenuDeck", new Color(0.04f, 0.06f, 0.11f, 0.84f));
+            GameObject deck = CreatePanel(_menuRoot.transform, "MenuDeck", new Color(0.04f, 0.06f, 0.11f, 0.84f), rounded: true);
             SetAnchors(deck.GetComponent<RectTransform>(), new Vector2(0.03f, 0.02f), new Vector2(0.97f, 0.455f));
 
             CreateButton(deck.transform, "PlayBtn", "PLAY", new Color(0.14f, 0.50f, 0.96f),
@@ -374,12 +394,13 @@ namespace DeadTide.Unity
             CreateButton(_hudRoot.transform, "PauseBtn", "II", new Color(0.12f, 0.16f, 0.24f, 0.85f),
                 new Vector2(0.86f, 0.90f), new Vector2(0.96f, 0.97f), 28, () => _app.TogglePause());
 
-            var barBg = CreatePanel(_hudRoot.transform, "ProgressBg", new Color(0.08f, 0.10f, 0.16f, 0.85f));
+            var barBg = CreatePanel(_hudRoot.transform, "ProgressBg", new Color(0.08f, 0.10f, 0.16f, 0.85f), rounded: true);
             SetAnchors(barBg.GetComponent<RectTransform>(), new Vector2(0.14f, 0.855f), new Vector2(0.86f, 0.875f));
             var fillGo = new GameObject("ProgressFill");
             fillGo.transform.SetParent(barBg.transform, false);
             StretchFull(fillGo.AddComponent<RectTransform>());
             _progressFill = fillGo.AddComponent<Image>();
+            _progressFill.sprite = _whiteSprite;
             _progressFill.color = new Color(0.22f, 0.68f, 1f);
             _progressFill.type = Image.Type.Filled;
             _progressFill.fillMethod = Image.FillMethod.Horizontal;
@@ -388,22 +409,23 @@ namespace DeadTide.Unity
                 new Vector2(0.06f, 0.795f), new Vector2(0.94f, 0.848f), withOutline: true);
 
             // Kill combo badge
-            _comboBadgeGo = CreatePanel(_hudRoot.transform, "ComboBadge", new Color(0.85f, 0.35f, 0.08f, 0.88f));
+            _comboBadgeGo = CreatePanel(_hudRoot.transform, "ComboBadge", new Color(0.85f, 0.35f, 0.08f, 0.88f), rounded: true);
             SetAnchors(_comboBadgeGo.GetComponent<RectTransform>(), new Vector2(0.68f, 0.74f), new Vector2(0.96f, 0.79f));
             _comboBadgeText = CreateText(_comboBadgeGo.transform, "ComboTxt", "", 24, TextAnchor.MiddleCenter, new Color(1f, 0.92f, 0.4f), Vector2.zero, Vector2.one, withOutline: true);
             _comboBadgeGo.SetActive(false);
 
             // Boss bar
-            _bossBarRoot = CreatePanel(_hudRoot.transform, "BossBar", new Color(0.15f, 0.05f, 0.05f, 0.88f));
+            _bossBarRoot = CreatePanel(_hudRoot.transform, "BossBar", new Color(0.15f, 0.05f, 0.05f, 0.88f), rounded: true);
             SetAnchors(_bossBarRoot.GetComponent<RectTransform>(), new Vector2(0.14f, 0.73f), new Vector2(0.86f, 0.785f));
             var bFill = new GameObject("BossHpFill");
             bFill.transform.SetParent(_bossBarRoot.transform, false);
             StretchFull(bFill.AddComponent<RectTransform>());
             _bossHpFill = bFill.AddComponent<Image>();
+            _bossHpFill.sprite = _whiteSprite;
             _bossHpFill.color = new Color(0.96f, 0.22f, 0.14f);
             _bossHpFill.type = Image.Type.Filled;
             _bossHpFill.fillMethod = Image.FillMethod.Horizontal;
-            _bossNameText = CreateText(_bossBarRoot.transform, "BossName", "BOSS", 24, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one, withOutline: true);
+            _bossNameText = CreateText(_bossBarRoot.transform, "BossName", "BOSS", 22, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one, withOutline: true);
             _bossBarRoot.SetActive(false);
 
             // Floating world-tracked Squad Count Pill Badge
@@ -414,6 +436,8 @@ namespace DeadTide.Unity
             _squadBadgeRt.anchorMax = new Vector2(0.5f, 0.5f);
             _squadBadgeRt.sizeDelta = new Vector2(138f, 52f);
             var badgeImg = badge.AddComponent<Image>();
+            badgeImg.sprite = _roundedSprite;
+            badgeImg.type = Image.Type.Sliced;
             badgeImg.color = new Color(0.10f, 0.44f, 0.96f, 0.92f);
             var badgeOutline = badge.AddComponent<Outline>();
             badgeOutline.effectColor = new Color(0.75f, 0.92f, 1f, 0.9f);
@@ -453,14 +477,14 @@ namespace DeadTide.Unity
             AddPointerEvent(trig, EventTriggerType.PointerExit, () => HoldButtonPressed = false);
 
             // First-person aim reticle
-            _crosshairRoot = CreatePanel(_hudRoot.transform, "Crosshair", new Color(1f, 0.92f, 0.45f, 0.9f));
+            _crosshairRoot = CreatePanel(_hudRoot.transform, "Crosshair", new Color(1f, 0.92f, 0.45f, 0.9f), rounded: false);
             SetAnchors(_crosshairRoot.GetComponent<RectTransform>(), new Vector2(0.495f, 0.495f), new Vector2(0.505f, 0.505f));
             _crosshairRoot.SetActive(false);
         }
 
         private void BuildPausePanel(Transform parent)
         {
-            _pauseRoot = CreatePanel(parent, "PauseRoot", new Color(0.04f, 0.06f, 0.10f, 0.86f));
+            _pauseRoot = CreatePanel(parent, "PauseRoot", new Color(0.04f, 0.06f, 0.10f, 0.86f), rounded: false);
             CreateText(_pauseRoot.transform, "PauseTitle", "PAUSED", 60, TextAnchor.MiddleCenter, Color.white,
                 new Vector2(0.15f, 0.65f), new Vector2(0.85f, 0.78f), withOutline: true);
             CreateButton(_pauseRoot.transform, "ResumeBtn", "RESUME", new Color(0.16f, 0.52f, 0.95f),
@@ -474,7 +498,7 @@ namespace DeadTide.Unity
 
         private void BuildResultPanel(Transform parent)
         {
-            _resultRoot = CreatePanel(parent, "ResultRoot", new Color(0.04f, 0.06f, 0.10f, 0.88f));
+            _resultRoot = CreatePanel(parent, "ResultRoot", new Color(0.04f, 0.06f, 0.10f, 0.88f), rounded: false);
             _resultTitle = CreateText(_resultRoot.transform, "ResultTitle", "VICTORY!", 66, TextAnchor.MiddleCenter, Color.yellow,
                 new Vector2(0.1f, 0.62f), new Vector2(0.9f, 0.78f), withOutline: true);
             _resultSub = CreateText(_resultRoot.transform, "ResultSub", "", 30, TextAnchor.MiddleCenter, Color.white,
@@ -486,13 +510,18 @@ namespace DeadTide.Unity
             _resultRoot.SetActive(false);
         }
 
-        private static GameObject CreatePanel(Transform parent, string name, Color col)
+        private GameObject CreatePanel(Transform parent, string name, Color col, bool rounded = false)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             StretchFull(go.AddComponent<RectTransform>());
             var img = go.AddComponent<Image>();
             img.color = col;
+            if (rounded && _roundedSprite != null)
+            {
+                img.sprite = _roundedSprite;
+                img.type = Image.Type.Sliced;
+            }
             return go;
         }
 
@@ -518,22 +547,63 @@ namespace DeadTide.Unity
             return t;
         }
 
-        private static GameObject CreateButton(Transform parent, string name, string label, Color bg, Vector2 min, Vector2 max, int fontSize, Action onClick)
+        private GameObject CreateButton(Transform parent, string name, string label, Color bg, Vector2 min, Vector2 max, int fontSize, Action onClick)
         {
             return CreateButton(parent, name, label, bg, min, max, fontSize, onClick, out _);
         }
 
-        private static GameObject CreateButton(Transform parent, string name, string label, Color bg, Vector2 min, Vector2 max, int fontSize, Action onClick, out Text labelOut)
+        private GameObject CreateButton(Transform parent, string name, string label, Color bg, Vector2 min, Vector2 max, int fontSize, Action onClick, out Text labelOut)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             SetAnchors(go.AddComponent<RectTransform>(), min, max);
             var img = go.AddComponent<Image>();
+            if (_roundedSprite != null)
+            {
+                img.sprite = _roundedSprite;
+                img.type = Image.Type.Sliced;
+            }
             img.color = bg;
             var btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
             labelOut = CreateText(go.transform, "Label", label, fontSize, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one, withOutline: true);
             return go;
+        }
+
+        private static Sprite CreateWhiteSprite()
+        {
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            tex.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0f, 0f, 2f, 2f), new Vector2(0.5f, 0.5f));
+        }
+
+        private static Sprite CreateRoundedRectSprite()
+        {
+            const int size = 32;
+            const float radius = 9f;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            var px = new Color[size * size];
+            float half = size * 0.5f;
+            float inner = half - radius;
+            for (int y = 0; y < size; y++)
+            {
+                float cy = Mathf.Max(0f, Mathf.Abs((y + 0.5f) - half) - inner);
+                for (int x = 0; x < size; x++)
+                {
+                    float cx = Mathf.Max(0f, Mathf.Abs((x + 0.5f) - half) - inner);
+                    float dist = Mathf.Sqrt(cx * cx + cy * cy) - radius;
+                    float a = Mathf.Clamp01(0.5f - dist);
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(10f, 10f, 10f, 10f));
         }
 
         private static void AddPointerEvent(EventTrigger trig, EventTriggerType type, Action cb)

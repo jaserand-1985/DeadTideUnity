@@ -77,7 +77,7 @@ Shader "DeadTide/MoltenBoss"
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _FORWARD_PLUS _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
             struct Attributes
@@ -158,9 +158,30 @@ Shader "DeadTide/MoltenBoss"
             HLSLPROGRAM
             #pragma vertex SV
             #pragma fragment SF
-            struct A { float4 positionOS : POSITION; };
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            float3 _LightDirection;
+            float3 _LightPosition;
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
             struct V { float4 positionCS : SV_POSITION; };
-            V SV(A a) { V v; v.positionCS = TransformObjectToHClip(a.positionOS.xyz); return v; }
+            V SV(A a)
+            {
+                V v;
+                float3 posWS = TransformObjectToWorld(a.positionOS.xyz);
+                float3 normWS = TransformObjectToWorldNormal(a.normalOS);
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = normalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
+                #if UNITY_REVERSED_Z
+                    posCS.z = min(posCS.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                    posCS.z = max(posCS.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+                v.positionCS = posCS;
+                return v;
+            }
             half4 SF(V v) : SV_Target { return 0; }
             ENDHLSL
         }

@@ -31,8 +31,8 @@ A ground-up **Unity 6.7 LTS (`6000.7.0f1`) URP** rebuild and full visual spectac
    - Creates `Assets/Settings/URP_PC_Ultra.asset`, `Assets/Settings/URP_Android_High.asset`, and `Assets/Settings/DeadTide_PostProfile.asset`.
    - Creates `Assets/Scenes/DeadTide.unity` and sets it first in Build Settings.
    - Registers all 10 `DeadTide/*` shaders in `GraphicsSettings > Always Included Shaders`.
-   - Configures Android (`Vulkan` + `IL2CPP` + `ARM64` + Min API 26) and Windows (`Direct3D12` + `Vulkan`).
-4. Open `Assets/Scenes/DeadTide.unity` and press **Play** (or build Windows / Android).
+   - Configures ground PBR texture importers, Input System (`Both`), Android (`Vulkan` + `IL2CPP` + `ARM64` + Min API 26), and Windows (`Direct3D12` + `Vulkan`).
+4. Open `Assets/Scenes/DeadTide.unity` and press **Play**, or use **`Dead Tide > Build Windows x64 Player`** / **`Dead Tide > Build Android APK (ARM64 Vulkan)`** to export builds cleanly.
 
 Want to drop in free Asset Store packs? See [docs/FREE-ASSET-UPGRADES.md](docs/FREE-ASSET-UPGRADES.md).
 

@@ -524,8 +524,44 @@ namespace DeadTide.Checks
                     sName == "DeadTideSkyscraperFacade.shader")
                 {
                     Assert(text.Contains("\"LightMode\" = \"DepthNormals\""), $"{sName} missing DepthNormals pass for URP 6.7 SSR.");
+                    Assert(text.Contains("_CLUSTER_LIGHT_LOOP"), $"{sName} missing _CLUSTER_LIGHT_LOOP keyword for Unity 6.7 Forward+.");
+                }
+                if (sName == "DeadTideCrowdVAT.shader" ||
+                    sName == "DeadTideMoltenBoss.shader" ||
+                    sName == "DeadTideSkyscraperFacade.shader")
+                {
+                    Assert(text.Contains("ApplyShadowBias"), $"{sName} ShadowCaster missing ApplyShadowBias.");
+                }
+                if (sName == "DeadTideCrowdVAT.shader")
+                {
+                    Assert(text.Contains("iv % iw"), "DeadTideCrowdVAT.shader must use exact uint VAT indexing (iv % iw).");
+                    Assert(!text.Contains("UnpackNormal("), "DeadTideCrowdVAT.shader must decode runtime RGB normal maps linearly without DXT5nm UnpackNormal.");
+                }
+                if (sName == "DeadTideWetRoad.shader")
+                {
+                    Assert(!text.Contains("UnpackNormal("), "DeadTideWetRoad.shader must decode RGB ground normal maps linearly without DXT5nm UnpackNormal.");
+                }
+                if (sName == "DeadTideMagmaVortex.shader")
+                {
+                    Assert(text.Contains("_RadialMode"), "DeadTideMagmaVortex.shader missing _RadialMode for circular lava pool.");
                 }
             }
+
+            string worldBuilderSrc = File.ReadAllText(Path.Combine(repoRoot, "Assets/Scripts/Unity/WorldBuilder.cs"));
+            Assert(worldBuilderSrc.Contains("snapBottomToGround: false"), "WorldBuilder.cs must keep BridgeTower grounded with snapBottomToGround: false.");
+            Assert(worldBuilderSrc.Contains("ParticleSystemRenderer"), "WorldBuilder.cs must assign URP particle materials via ParticleSystemRenderer.");
+
+            string crowdSrc = File.ReadAllText(Path.Combine(repoRoot, "Assets/Scripts/Unity/CrowdRenderer.cs"));
+            Assert(crowdSrc.Contains("180f - z.Yaw * Mathf.Rad2Deg") && crowdSrc.Contains("180f - boss.Yaw * Mathf.Rad2Deg"),
+                "CrowdRenderer.cs must negate z.Yaw / boss.Yaw in Unity left-handed coords.");
+
+            string hudSrc = File.ReadAllText(Path.Combine(repoRoot, "Assets/Scripts/Unity/DeadTideHud.cs"));
+            Assert(hudSrc.Contains("_progressFill.sprite") && hudSrc.Contains("_bossHpFill.sprite"),
+                "DeadTideHud.cs must assign sprites to _progressFill and _bossHpFill so Image.Type.Filled renders fillAmount.");
+
+            string setupSrc = File.ReadAllText(Path.Combine(repoRoot, "Assets/Scripts/Editor/DeadTideBuildSetup.cs"));
+            Assert(setupSrc.Contains("activeInputHandler") && setupSrc.Contains("BuildWindowsPlayer") && setupSrc.Contains("BuildAndroidApk"),
+                "DeadTideBuildSetup.cs must configure activeInputHandler and provide BuildWindowsPlayer / BuildAndroidApk.");
 
             // Static API compliance check across all C# scripts (no Unity 6.5+ removed GameObject shortcuts or Rigidbody.velocity)
             string scriptsDir = Path.Combine(repoRoot, "Assets/Scripts");

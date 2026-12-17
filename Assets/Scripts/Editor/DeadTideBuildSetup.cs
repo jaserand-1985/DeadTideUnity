@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using DeadTide.Unity;
 using UnityEditor;
 using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -49,6 +51,59 @@ namespace DeadTide.Editor
             RunSetup(overwriteScene: true);
         }
 
+        [MenuItem("Dead Tide/Build Windows x64 Player")]
+        public static void BuildWindowsPlayer()
+        {
+            BuildPlayerForTarget(BuildTarget.StandaloneWindows64, "Builds/Windows/DeadTide.exe");
+        }
+
+        [MenuItem("Dead Tide/Build Android APK (ARM64 Vulkan)")]
+        public static void BuildAndroidApk()
+        {
+            BuildPlayerForTarget(BuildTarget.Android, "Builds/Android/DeadTide.apk");
+        }
+
+        private static void BuildPlayerForTarget(BuildTarget target, string outputPath)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Debug.LogError("Dead Tide Build: stop Play mode before building.");
+                return;
+            }
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(GameScenePath) == null ||
+                AssetDatabase.LoadAssetAtPath<DeadTideAssetCatalog>(AssetCatalogPath) == null)
+            {
+                RunSetup(overwriteScene: false);
+            }
+
+            string dir = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            var scenes = new List<string>();
+            foreach (EditorBuildSettingsScene s in EditorBuildSettings.scenes)
+            {
+                if (s.enabled && !string.IsNullOrEmpty(s.path)) scenes.Add(s.path);
+            }
+            if (scenes.Count == 0) scenes.Add(GameScenePath);
+
+            var opts = new BuildPlayerOptions
+            {
+                scenes = scenes.ToArray(),
+                locationPathName = outputPath,
+                target = target,
+                options = BuildOptions.None
+            };
+            BuildReport report = BuildPipeline.BuildPlayer(opts);
+            if (report.summary.result == BuildResult.Succeeded)
+            {
+                Debug.Log($"Dead Tide Build ({target}): succeeded -> {outputPath} ({report.summary.totalSize / (1024 * 1024)} MB)");
+            }
+            else
+            {
+                Debug.LogError($"Dead Tide Build ({target}): {report.summary.result} ({report.summary.totalErrors} errors)");
+            }
+        }
+
         private static void RunSetup(bool overwriteScene)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -58,6 +113,7 @@ namespace DeadTide.Editor
             }
 
             EnsureFolders();
+            ConfigureGroundTextureImporters();
             CreateOrUpdateAssetCatalog();
             CreateOrUpdateUrpAssets();
             VolumeProfile volumeProfile = CreateOrUpdatePostProfile();
@@ -77,6 +133,25 @@ namespace DeadTide.Editor
             if (!AssetDatabase.IsValidFolder("Assets/Settings")) AssetDatabase.CreateFolder("Assets", "Settings");
             if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
             if (!AssetDatabase.IsValidFolder("Assets/Resources")) AssetDatabase.CreateFolder("Assets", "Resources");
+        }
+
+        private static void ConfigureGroundTextureImporters()
+        {
+            string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Resources/Textures/Ground" });
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (ti == null) continue;
+                bool linearData = path.EndsWith("-n.png", StringComparison.OrdinalIgnoreCase) ||
+                                  path.EndsWith("-orm.png", StringComparison.OrdinalIgnoreCase);
+                bool dirty = false;
+                if (ti.wrapMode != TextureWrapMode.Repeat) { ti.wrapMode = TextureWrapMode.Repeat; dirty = true; }
+                if (ti.anisoLevel < 8) { ti.anisoLevel = 8; dirty = true; }
+                if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+                if (ti.sRGBTexture != !linearData) { ti.sRGBTexture = !linearData; dirty = true; }
+                if (dirty) ti.SaveAndReimport();
+            }
         }
 
         public static DeadTideAssetCatalog CreateOrUpdateAssetCatalog()
@@ -216,6 +291,10 @@ namespace DeadTide.Editor
             var urpSo = new SerializedObject(urpAsset);
             SerializedProperty shadowResProp = urpSo.FindProperty("m_MainLightShadowmapResolution");
             if (shadowResProp != null) shadowResProp.intValue = isMobile ? 2048 : 4096;
+            SerializedProperty addModeProp = urpSo.FindProperty("m_AdditionalLightsRenderingMode");
+            if (addModeProp != null) addModeProp.intValue = 1;
+            SerializedProperty addLimitProp = urpSo.FindProperty("m_AdditionalLightsPerObjectLimit");
+            if (addLimitProp != null) addLimitProp.intValue = 8;
             urpSo.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(urpAsset);
         }
@@ -360,6 +439,7 @@ namespace DeadTide.Editor
 
         private static void ConfigurePlatformSettings()
         {
+            ConfigureInputSystem();
             PlayerSettings.companyName = "DeadTide";
             PlayerSettings.productName = "Dead Tide";
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -373,6 +453,20 @@ namespace DeadTide.Editor
 
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D12, GraphicsDeviceType.Vulkan, GraphicsDeviceType.Direct3D11 });
+        }
+
+        private static void ConfigureInputSystem()
+        {
+            UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
+            if (assets == null || assets.Length == 0) return;
+            var so = new SerializedObject(assets[0]);
+            SerializedProperty prop = so.FindProperty("activeInputHandler");
+            if (prop != null && prop.intValue != 2)
+            {
+                prop.intValue = 2;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                AssetDatabase.SaveAssets();
+            }
         }
 
         private static void TrySetBoolProperty(object target, string propName, bool value)

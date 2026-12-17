@@ -47,6 +47,7 @@ namespace DeadTide.Unity
         private GameObject _magmaTitanRoot;
         private Material _magmaTitanMat;
         private Material _magmaVortexMat;
+        private Material _magmaPoolMat;
         private GameObject _magmaVortexGo;
         private Light _magmaLight;
         private Transform _magmaHead;
@@ -99,13 +100,29 @@ namespace DeadTide.Unity
             Color rimCol = DeadTideApp.ToColor(sim.CurrentMap.AmbientSky);
             float rimStrength = sim.CameraMode == CameraViewMode.FirstPersonBoss ? 0.35f : 0.90f;
 
-            foreach (var asset in _models.Values)
+            foreach (var kv in _models)
             {
+                GpuVatAsset asset = kv.Value;
                 if (asset.Material == null) continue;
                 asset.Material.SetFloat("_GoreEnabled", goreVal);
                 asset.Material.SetFloat("_FreezeAmount", freezeVal);
                 asset.Material.SetColor("_RimColor", rimCol);
                 asset.Material.SetFloat("_RimStrength", rimStrength);
+                if (kv.Key == "soldier2")
+                {
+                    asset.Material.SetFloat("_TintUvHalf", 1f);
+                    asset.Material.SetFloat("_TintStrength", sim.Save.TacticalBlueSquad ? 0.16f : 0.72f);
+                }
+                else if (kv.Key == "vanguard")
+                {
+                    asset.Material.SetFloat("_TintUvHalf", 0f);
+                    asset.Material.SetFloat("_TintStrength", sim.Save.TacticalBlueSquad ? 0.62f : 0.55f);
+                }
+                else
+                {
+                    asset.Material.SetFloat("_TintUvHalf", 0f);
+                    asset.Material.SetFloat("_TintStrength", 0f);
+                }
             }
             if (_fallbackMaterial != null)
             {
@@ -194,7 +211,7 @@ namespace DeadTide.Unity
                 float pitch = z.IsFlying ? z.DyingTimer * z.FlySpin * Mathf.Rad2Deg : 0f;
                 float hopY = z.IsHopping && !z.IsDying ? Mathf.Abs(Mathf.Sin(z.AnimPhase * 1.4f)) * 0.45f * z.Scale : 0f;
                 float tiltZ = z.IsHopping ? 9f * Mathf.Sin(z.AnimPhase * 1.4f) : 0f;
-                var rot = Quaternion.Euler(pitch, z.Yaw * Mathf.Rad2Deg + 180f, tiltZ);
+                var rot = Quaternion.Euler(pitch, 180f - z.Yaw * Mathf.Rad2Deg, tiltZ);
                 var matrix = Matrix4x4.TRS(new Vector3(z.X, z.Y + hopY, z.Z), rot, Vector3.one * finalScale);
 
                 string clip = z.IsDying ? "death"
@@ -535,6 +552,8 @@ namespace DeadTide.Unity
             _magmaTitanRoot.transform.SetParent(transform, false);
             _magmaTitanMat = new Material(_moltenShader);
             _magmaVortexMat = new Material(_vortexShader);
+            _magmaPoolMat = new Material(_vortexShader);
+            _magmaPoolMat.SetFloat("_RadialMode", 1f);
 
             if (_catalog != null && _catalog.MagmaTitanPrefab != null)
             {
@@ -592,7 +611,7 @@ namespace DeadTide.Unity
             lavaFloor.transform.localScale = Vector3.one * 2.15f;
             Destroy(lavaFloor.GetComponent<Collider>());
             var fmr = lavaFloor.GetComponent<MeshRenderer>();
-            fmr.sharedMaterial = _magmaVortexMat;
+            fmr.sharedMaterial = _magmaPoolMat;
             fmr.shadowCastingMode = ShadowCastingMode.Off;
 
             var glowGo = new GameObject("MagmaPointGlow");
@@ -636,7 +655,7 @@ namespace DeadTide.Unity
             float hopY = boss.IsHopping ? Mathf.Abs(stride) * 0.45f : 0f;
 
             _magmaTitanRoot.transform.position = new Vector3(boss.X, boss.Y + hopY, boss.Z);
-            _magmaTitanRoot.transform.rotation = Quaternion.Euler(boss.IsDying ? Mathf.Min(85f, boss.DyingTimer * 65f) : 0f, boss.Yaw * Mathf.Rad2Deg + 180f, 0f);
+            _magmaTitanRoot.transform.rotation = Quaternion.Euler(boss.IsDying ? Mathf.Min(85f, boss.DyingTimer * 65f) : 0f, 180f - boss.Yaw * Mathf.Rad2Deg, 0f);
             _magmaTitanRoot.transform.localScale = Vector3.one * sc;
 
             bool roaring = !boss.HasFinishedOpeningRoar || boss.Enraged;
@@ -684,6 +703,10 @@ namespace DeadTide.Unity
             if (_magmaVortexMat != null)
             {
                 _magmaVortexMat.SetFloat("_Intensity", vortexPower);
+            }
+            if (_magmaPoolMat != null)
+            {
+                _magmaPoolMat.SetFloat("_Intensity", vortexPower);
             }
             if (_magmaLight != null)
             {

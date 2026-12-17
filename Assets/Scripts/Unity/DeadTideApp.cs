@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using DeadTide.Core;
 using UnityEngine;
+using UnityEngine.EventSystems;
 #if UNITY_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -28,6 +29,8 @@ namespace DeadTide.Unity
         private float _dragLastX;
         private float _dragLastY;
         private bool _dragging;
+        private bool _dragStartedOnUi;
+        private float _dragTargetX;
         private string _savePath;
 
         public CombatSimulation Simulation => _sim;
@@ -223,6 +226,8 @@ namespace DeadTide.Unity
         private InputSnapshot GatherInput()
         {
             float axis = 0f;
+            bool hasTargetX = false;
+            float targetX = _sim.SquadX;
             bool hold = _hud != null && _hud.HoldButtonPressed;
             float aimYaw = 0f;
             float aimPitch = 0f;
@@ -242,35 +247,87 @@ namespace DeadTide.Unity
                 Vector2 pos = ptr.position.ReadValue();
                 if (down)
                 {
-                    if (!_dragging) { _dragging = true; _dragLastX = pos.x; _dragLastY = pos.y; }
+                    if (!_dragging)
+                    {
+                        _dragging = true;
+                        _dragLastX = pos.x;
+                        _dragLastY = pos.y;
+                        _dragStartedOnUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+                        _dragTargetX = _sim.SquadX;
+                    }
                     float dx = (pos.x - _dragLastX) / Mathf.Max(1f, Screen.width);
                     float dy = (pos.y - _dragLastY) / Mathf.Max(1f, Screen.height);
                     _dragLastX = pos.x;
                     _dragLastY = pos.y;
-                    if (_sim.CameraMode == CameraViewMode.FirstPersonBoss)
+                    if (!_dragStartedOnUi)
                     {
-                        aimYaw = dx * 1.8f;
-                        aimPitch = dy * 1.4f;
-                    }
-                    else
-                    {
-                        axis += dx * 18f;
+                        if (_sim.CameraMode == CameraViewMode.FirstPersonBoss)
+                        {
+                            aimYaw = dx * 2.1f;
+                            aimPitch = dy * 1.6f;
+                        }
+                        else if (Mathf.Abs(axis) < 0.01f)
+                        {
+                            _dragTargetX = Mathf.Clamp(_dragTargetX + dx * (GameCatalog.RoadWidth * 1.15f), -GameCatalog.SteerClamp, GameCatalog.SteerClamp);
+                            hasTargetX = true;
+                            targetX = _dragTargetX;
+                        }
                     }
                 }
                 else
                 {
                     _dragging = false;
+                    _dragStartedOnUi = false;
                 }
             }
 #else
             if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) axis -= 1f;
             if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) axis += 1f;
             if (Input.GetKey(KeyCode.Space)) hold = true;
+            if (Input.GetMouseButton(0))
+            {
+                Vector3 pos = Input.mousePosition;
+                if (!_dragging)
+                {
+                    _dragging = true;
+                    _dragLastX = pos.x;
+                    _dragLastY = pos.y;
+                    _dragStartedOnUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+                    _dragTargetX = _sim.SquadX;
+                }
+                float dx = (pos.x - _dragLastX) / Mathf.Max(1f, Screen.width);
+                float dy = (pos.y - _dragLastY) / Mathf.Max(1f, Screen.height);
+                _dragLastX = pos.x;
+                _dragLastY = pos.y;
+                if (!_dragStartedOnUi)
+                {
+                    if (_sim.CameraMode == CameraViewMode.FirstPersonBoss)
+                    {
+                        aimYaw = dx * 2.1f;
+                        aimPitch = dy * 1.6f;
+                    }
+                    else if (Mathf.Abs(axis) < 0.01f)
+                    {
+                        _dragTargetX = Mathf.Clamp(_dragTargetX + dx * (GameCatalog.RoadWidth * 1.15f), -GameCatalog.SteerClamp, GameCatalog.SteerClamp);
+                        hasTargetX = true;
+                        targetX = _dragTargetX;
+                    }
+                }
+            }
+            else
+            {
+                _dragging = false;
+                _dragStartedOnUi = false;
+            }
 #endif
+
+            if (Mathf.Abs(axis) >= 0.01f) hasTargetX = false;
 
             return new InputSnapshot
             {
                 SteerAxis = Mathf.Clamp(axis, -1.5f, 1.5f),
+                HasTargetX = hasTargetX,
+                TargetX = targetX,
                 HoldPressed = hold,
                 AimYawOffset = aimYaw,
                 AimPitchOffset = aimPitch

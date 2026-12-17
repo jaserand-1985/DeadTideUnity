@@ -20,6 +20,8 @@ Shader "DeadTide/CrowdVAT"
         _GoreEnabled("Gore Enabled", Float) = 1
         _FreezeAmount("Freeze Amount", Range(0, 1)) = 0
         _Smoothness("Base Smoothness", Range(0, 1)) = 0.35
+        _TintStrength("Textured Uniform Tint Strength", Range(0, 1)) = 0
+        _TintUvHalf("Restrict Tint to UV.x < 0.5", Float) = 0
     }
 
     SubShader
@@ -48,6 +50,8 @@ Shader "DeadTide/CrowdVAT"
             float _GoreEnabled;
             float _FreezeAmount;
             float _Smoothness;
+            float _TintStrength;
+            float _TintUvHalf;
         CBUFFER_END
 
         UNITY_INSTANCING_BUFFER_START(Props)
@@ -70,13 +74,14 @@ Shader "DeadTide/CrowdVAT"
 
         void SampleVatFrame(float vIdx, float frame, out float3 pos, out float3 norm)
         {
-            float w = max(1.0, _VatDims.x);
-            float rows = max(1.0, _VatDims.y);
-            float totalH = max(1.0, _VatDims.z);
-            float col = fmod(vIdx, w);
-            float rowInFrame = floor(vIdx / w);
-            float yPix = floor(frame + 0.5) * rows + rowInFrame;
-            float2 uvVat = float2((col + 0.5) / w, (yPix + 0.5) / totalH);
+            uint iv = (uint)(vIdx + 0.5);
+            uint iw = max(1u, (uint)(_VatDims.x + 0.5));
+            uint irows = max(1u, (uint)(_VatDims.y + 0.5));
+            uint ifr = (uint)(frame + 0.5);
+            uint col = iv % iw;
+            uint rowInFrame = iv / iw;
+            uint yPix = ifr * irows + rowInFrame;
+            float2 uvVat = float2(((float)col + 0.5) / max(1.0, _VatDims.x), ((float)yPix + 0.5) / max(1.0, _VatDims.z));
             pos = SAMPLE_TEXTURE2D_LOD(_VatPosTex, sampler_VatPosTex, uvVat, 0).xyz;
             norm = normalize(SAMPLE_TEXTURE2D_LOD(_VatNormTex, sampler_VatNormTex, uvVat, 0).xyz * 2.0 - 1.0);
         }
@@ -162,7 +167,7 @@ Shader "DeadTide/CrowdVAT"
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _FORWARD_PLUS _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fog
@@ -179,6 +184,7 @@ Shader "DeadTide/CrowdVAT"
                 float3 restPos     : TEXCOORD4;
                 float4 fxPacked    : TEXCOORD5; // x: isGun, y: hitOrChar, z: goreAmt, w: groupId
                 float  fogFactor   : TEXCOORD6;
+                float3 tintRgb     : TEXCOORD7;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -207,6 +213,7 @@ Shader "DeadTide/CrowdVAT"
                 output.restPos = input.positionOS.xyz;
                 output.fxPacked = float4(isGun, fx.y, fx.w, input.meta.y);
                 output.fogFactor = ComputeFogFactor(vpi.positionCS.z);
+                output.tintRgb = tint.rgb;
                 return output;
             }
 
@@ -223,6 +230,12 @@ Shader "DeadTide/CrowdVAT"
                 if (_HasBaseMap > 0.5 && isGun < 0.5)
                 {
                     albedo *= SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
+                    if (_TintStrength > 0.001)
+                    {
+                        float uvMask = (_TintUvHalf > 0.5) ? step(input.uv.x, 0.5) : 1.0;
+                        float lum = dot(albedo, half3(0.299, 0.587, 0.114));
+                        albedo = lerp(albedo, input.tintRgb * (0.45 + lum * 1.15), _TintStrength * uvMask);
+                    }
                 }
 
                 // Backface interior gore when limb is severed
@@ -254,7 +267,7 @@ Shader "DeadTide/CrowdVAT"
                 if (_HasNormalMap > 0.5 && isGun < 0.5)
                 {
                     float3 bitangent = cross(nWS, input.tangentWS.xyz) * input.tangentWS.w;
-                    float3 tNorm = UnpackNormal(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv));
+                    float3 tNorm = normalize(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv).xyz * 2.0 - 1.0);
                     nWS = normalize(mul(tNorm, float3x3(input.tangentWS.xyz, bitangent, nWS)));
                 }
 
@@ -297,7 +310,11 @@ Shader "DeadTide/CrowdVAT"
             HLSLPROGRAM
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma multi_compile_instancing
+
+            float3 _LightDirection;
+            float3 _LightPosition;
 
             struct ShadowVaryings
             {
@@ -313,8 +330,22 @@ Shader "DeadTide/CrowdVAT"
                 float3 posOS, normOS;
                 float isGun, isCulled;
                 EvaluateVatPose(input, posOS, normOS, isGun, isCulled);
-                VertexPositionInputs vpi = GetVertexPositionInputs(posOS);
-                output.positionCS = isCulled > 0.5 ? float4(0, 0, -2, 1) : vpi.positionCS;
+
+                float3 posWS = TransformObjectToWorld(posOS);
+                float3 normWS = TransformObjectToWorldNormal(normOS);
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = normalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
+                #if UNITY_REVERSED_Z
+                    posCS.z = min(posCS.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                    posCS.z = max(posCS.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+
+                output.positionCS = isCulled > 0.5 ? float4(0, 0, -2, 1) : posCS;
                 return output;
             }
 

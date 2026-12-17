@@ -324,8 +324,8 @@ namespace DeadTide.Unity
                     }
                     if (_catalog != null && _catalog.WreckedCar != null && carRng.NextDouble() < 0.28)
                     {
-                        float yaw = side * 12f + (float)(carRng.NextDouble() * 34.0 - 17.0);
-                        PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw - 1.15f), 0f, z + 14f),
+                        float yaw = side * 6f + (float)(carRng.NextDouble() * 16.0 - 8.0);
+                        PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw - 0.15f), 0f, z + 14f),
                             yaw, 1.45f, uniformScale: false);
                     }
                 }
@@ -338,7 +338,7 @@ namespace DeadTide.Unity
                 towerZs.Add(z);
                 if (_catalog != null && _catalog.BridgeTower != null)
                 {
-                    PlacePrefab(parent, _catalog.BridgeTower, new Vector3(0f, 0f, z), 0f, 1.0f, uniformScale: true);
+                    PlacePrefab(parent, _catalog.BridgeTower, new Vector3(0f, 0f, z), 0f, 1.0f, uniformScale: true, snapBottomToGround: false);
                 }
                 else
                 {
@@ -481,8 +481,8 @@ namespace DeadTide.Unity
                         }
                         if (_catalog.WreckedCar != null && rng.NextDouble() < 0.25)
                         {
-                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw - 1.15f), 0f, z + 12f),
-                                side * 18f, 1.45f, uniformScale: false);
+                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw + 1.55f), 0.22f, z + 12f),
+                                side * 12f, 1.45f, uniformScale: false);
                         }
                     }
                     else
@@ -601,7 +601,7 @@ namespace DeadTide.Unity
                         }
                         if (_catalog.WreckedCar != null && rng.NextDouble() < 0.18)
                         {
-                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw - 1.1f), 0f, z + 9f),
+                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw + 1.55f), 0f, z + 9f),
                                 side * 24f, 1.45f, uniformScale: false);
                         }
                     }
@@ -639,10 +639,11 @@ namespace DeadTide.Unity
                 {
                     if (_catalog != null)
                     {
-                        // Wrought-iron cemetery fence along both road edges
-                        if (_catalog.IronFence != null && ((int)z % 4 == 0))
+                        // Continuous 4m wrought-iron cemetery fence along both road edges (step is 8m)
+                        if (_catalog.IronFence != null)
                         {
                             PlacePrefab(parent, _catalog.IronFence, new Vector3(side * (hw + 0.55f), 0f, z), 90f, 1.0f, uniformScale: true);
+                            PlacePrefab(parent, _catalog.IronFence, new Vector3(side * (hw + 0.55f), 0f, z + 4f), 90f, 1.0f, uniformScale: true);
                         }
                         if (_catalog.Gravestone != null && rng.NextDouble() < 0.72)
                         {
@@ -718,7 +719,7 @@ namespace DeadTide.Unity
                         }
                         if (_catalog.WreckedCar != null && rng.NextDouble() < 0.3)
                         {
-                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw - 1.15f), 0f, z + 20f),
+                            PlacePrefab(parent, _catalog.WreckedCar, new Vector3(side * (hw + 1.55f), 0f, z + 20f),
                                 side * -14f, 1.45f, uniformScale: false);
                         }
                     }
@@ -726,7 +727,7 @@ namespace DeadTide.Unity
             }
         }
 
-        private static GameObject PlacePrefab(Transform parent, GameObject prefab, Vector3 groundPos, float yawDeg, float targetHeightOrScale, bool uniformScale)
+        private static GameObject PlacePrefab(Transform parent, GameObject prefab, Vector3 groundPos, float yawDeg, float targetHeightOrScale, bool uniformScale, bool snapBottomToGround = true)
         {
             if (prefab == null) return null;
             GameObject go = Instantiate(prefab, parent, false);
@@ -748,7 +749,9 @@ namespace DeadTide.Unity
                     ? targetHeightOrScale
                     : targetHeightOrScale / Mathf.Max(0.05f, b.size.y);
                 go.transform.localScale = Vector3.one * scale;
-                go.transform.position = new Vector3(groundPos.x, groundPos.y - b.min.y * scale, groundPos.z);
+                go.transform.position = snapBottomToGround
+                    ? new Vector3(groundPos.x, groundPos.y - b.min.y * scale, groundPos.z)
+                    : groundPos;
             }
             else
             {
@@ -816,6 +819,12 @@ namespace DeadTide.Unity
             rem.rateOverTime = 650f;
             rem.enabled = false;
 
+            var rainRend = rainGo.GetComponent<ParticleSystemRenderer>();
+            rainRend.sharedMaterial = CreateParticleMaterial(CreateRainStreakTexture());
+            rainRend.renderMode = ParticleSystemRenderMode.Stretch;
+            rainRend.lengthScale = 3.2f;
+            rainRend.velocityScale = 0.08f;
+
             var moteGo = new GameObject("AmbientMotes");
             moteGo.transform.SetParent(transform, false);
             _moteParticles = moteGo.AddComponent<ParticleSystem>();
@@ -830,6 +839,78 @@ namespace DeadTide.Unity
             mShape.scale = new Vector3(22f, 5f, 36f);
             var mem = _moteParticles.emission;
             mem.rateOverTime = 45f;
+
+            var moteRend = moteGo.GetComponent<ParticleSystemRenderer>();
+            moteRend.sharedMaterial = CreateParticleMaterial(CreateRadialGlowTexture());
+        }
+
+        private static Material CreateParticleMaterial(Texture2D tex)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                            ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var mat = new Material(shader);
+            mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 2f);
+            mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)BlendMode.One);
+            mat.SetInt("_ZWrite", 0);
+            mat.renderQueue = 3000;
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetColor("_BaseColor", Color.white);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            return mat;
+        }
+
+        private static Texture2D CreateRainStreakTexture()
+        {
+            const int w = 16;
+            const int h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)(h - 1);
+                float vy = Mathf.Sin(v * Mathf.PI);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = Mathf.Abs((x / (float)(w - 1)) * 2f - 1f);
+                    float a = Mathf.Clamp01(1f - u) * vy;
+                    px[y * w + x] = new Color(1f, 1f, 1f, a * a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static Texture2D CreateRadialGlowTexture()
+        {
+            const int size = 32;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            var px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y / (float)(size - 1)) * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x / (float)(size - 1)) * 2f - 1f;
+                    float d = Mathf.Clamp01(Mathf.Sqrt(dx * dx + dy * dy));
+                    float a = Mathf.Pow(1f - d, 1.8f);
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            return tex;
         }
     }
 }

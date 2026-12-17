@@ -35,11 +35,8 @@ Shader "DeadTide/VfxFireSmoke"
                 float4 _FireMid;
                 float4 _SmokeColor;
                 float _IsFire;
+                float _Age;
             CBUFFER_END
-
-            UNITY_INSTANCING_BUFFER_START(Props)
-                UNITY_DEFINE_INSTANCED_PROP(float, _Age)
-            UNITY_INSTANCING_BUFFER_END(Props)
 
             struct Attributes
             {
@@ -54,8 +51,7 @@ Shader "DeadTide/VfxFireSmoke"
                 float4 positionCS : SV_POSITION;
                 float2 uv         : TEXCOORD0;
                 float4 color      : COLOR;
-                float  age        : TEXCOORD1;
-                float  fogFactor  : TEXCOORD2;
+                float  fogFactor  : TEXCOORD1;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -78,7 +74,6 @@ Shader "DeadTide/VfxFireSmoke"
                 output.positionCS = vpi.positionCS;
                 output.uv = input.uv;
                 output.color = input.color;
-                output.age = UNITY_ACCESS_INSTANCED_PROP(Props, _Age);
                 output.fogFactor = ComputeFogFactor(vpi.positionCS.z);
                 return output;
             }
@@ -88,7 +83,7 @@ Shader "DeadTide/VfxFireSmoke"
                 UNITY_SETUP_INSTANCE_ID(input);
                 float2 centered = input.uv * 2.0 - 1.0;
                 float dist = length(centered);
-                float age = saturate(input.age);
+                float age = saturate(_Age);
 
                 float n = Noise(input.uv * 4.2 + age * 2.5) * 0.65 + Noise(input.uv * 9.0 - age * 4.0) * 0.35;
                 float shape = smoothstep(1.0, 0.2, dist + n * 0.35);
