@@ -1,0 +1,42 @@
+{
+  "name": "DeadTide.Runtime",
+  "rootNamespace": "DeadTide.Unity",
+  "references": [
+    "DeadTide.Core",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime",
+    "UnityEngine.UI",
+    "Unity.Cinemachine",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.cinemachine",
+      "expression": "",
+      "define": "UNITY_CINEMACHINE"
+    },
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "",
+      "define": "UNITY_INPUT_SYSTEM"
+    },
+    {
+      "name": "com.unity.cloud.gltfast",
+      "expression": "",
+      "define": "UNITY_GLTFAST"
+    },
+    {
+      "name": "com.unity.ugui",
+      "expression": "",
+      "define": "UNITY_TMP"
+    }
+  ],
+  "noEngineReferences": false
+}

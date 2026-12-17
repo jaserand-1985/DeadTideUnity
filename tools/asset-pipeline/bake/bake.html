@@ -1,0 +1,244 @@
+<!doctype html><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"../../www/lib/three.module.min.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './lib/GLTFLoader.js';
+const W = 2048, FPS = 15;
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+// limb axes for thickening bare bones: [bone, child bone, radial scale, max radius as a fraction of height]
+const AXES = { LowerLegL: ['LowerLegL', 'FootL', 3.4, .034], LowerLegR: ['LowerLegR', 'FootR', 3.4, .034], LowerArmL: ['LowerArmL', 'FistL', 2.6, .026], LowerArmR: ['LowerArmR', 'FistR', 2.6, .026] };
+const _d = new THREE.Vector3(), _r = new THREE.Vector3(), _c = new THREE.Vector3();
+
+// simple low-poly guns built from boxes/cylinders, merged with per-vertex colours
+function gunParts() {
+  const parts = [];
+  const SC = { 1: .82, 2: .62, 3: .78, 4: .82, 5: .74 };
+  const add = (geo, color, part, m) => { geo = geo.toNonIndexed(); geo.applyMatrix4(m || new THREE.Matrix4()); geo.scale(SC[part], SC[part], SC[part]); parts.push({ geo, color: new THREE.Color(color), part }); };
+  const T = (x, y, z, rx = 0) => new THREE.Matrix4().makeRotationX(rx).setPosition(x, y, z);
+  // rifle (part 1): along -Z, origin at grip
+  add(new THREE.BoxGeometry(.05, .07, .5), '#2a2c30', 1, T(0, 0, -.12));
+  add(new THREE.BoxGeometry(.045, .1, .16), '#5a4127', 1, T(0, -.03, .17));
+  add(new THREE.BoxGeometry(.035, .08, .06), '#2a2c30', 1, T(0, -.07, -.04));
+  add(new THREE.CylinderGeometry(.012, .012, .2, 6).rotateX(Math.PI / 2), '#1b1c1f', 1, T(0, .01, -.46));
+  add(new THREE.BoxGeometry(.03, .03, .1), '#1b1c1f', 1, T(0, .055, -.1));
+  // minigun (part 2)
+  add(new THREE.CylinderGeometry(.06, .07, .22, 10).rotateX(Math.PI / 2), '#3d3f45', 2, T(0, 0, 0));
+  for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; add(new THREE.CylinderGeometry(.016, .016, .5, 6).rotateX(Math.PI / 2), '#e8b23a', 2, T(Math.cos(a) * .04, Math.sin(a) * .04, -.34)); }
+  add(new THREE.TorusGeometry(.05, .012, 6, 12), '#e8b23a', 2, T(0, 0, -.55));
+  add(new THREE.BoxGeometry(.1, .12, .14), '#2a2c30', 2, T(0, -.09, .08));
+  const cyl = (r1, r2, len, seg = 10) => new THREE.CylinderGeometry(r1, r2, len, seg).rotateX(Math.PI / 2);
+  // rocket launcher (part 3): olive tube with a warhead poking out the front
+  add(cyl(.065, .065, .9, 12), '#4f5b34', 3, T(0, .07, -.12));
+  add(cyl(.08, .065, .12, 12), '#3a4226', 3, T(0, .07, .36));
+  add(cyl(.05, .055, .14, 10), '#6b6f74', 3, T(0, .07, -.62));
+  add(new THREE.ConeGeometry(.05, .14, 10).rotateX(-Math.PI / 2), '#8a2a18', 3, T(0, .07, -.76));
+  add(new THREE.BoxGeometry(.04, .1, .06), '#2a2c30', 3, T(0, -.03, -.02));
+  add(new THREE.BoxGeometry(.05, .06, .12), '#2a2c30', 3, T(-.08, .12, -.18));
+  // shotgun (part 4): heavy barrel, wooden pump and stock
+  add(cyl(.024, .024, .62, 8), '#26282b', 4, T(0, .03, -.28));
+  add(cyl(.02, .02, .5, 8), '#26282b', 4, T(0, -.015, -.24));
+  add(new THREE.BoxGeometry(.06, .06, .18), '#7a5230', 4, T(0, -.01, -.3));
+  add(new THREE.BoxGeometry(.06, .09, .2), '#2e3034', 4, T(0, .02, .02));
+  add(new THREE.BoxGeometry(.05, .11, .24), '#6b4528', 4, T(0, -.03, .22));
+  // flamethrower (part 5): nozzle, body and a red fuel tank underneath
+  add(cyl(.03, .04, .42, 10), '#3a3c40', 5, T(0, .04, -.3));
+  add(cyl(.045, .045, .05, 10), '#ff8a1f', 5, T(0, .04, -.52));
+  add(new THREE.BoxGeometry(.08, .1, .22), '#2e3034', 5, T(0, .02, -.02));
+  add(cyl(.07, .07, .34, 12), '#a8321e', 5, T(0, -.1, .02));
+  add(cyl(.072, .072, .03, 12), '#d8d2c4', 5, T(0, -.1, -.08));
+  return parts;
+}
+
+async function bake(url, clipSpec, opts) {
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const root = gltf.scene; root.updateMatrixWorld(true);
+  const meshes = []; root.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
+  const bones = {}; root.traverse(o => { if (o.isBone) bones[o.name] = o; });
+  // geometry assembly. Every triangle belongs to one body part (0 torso, 1 head, 2/3 arms, 4/5 legs) so a part can be
+  // hidden cleanly; vertices on a seam are duplicated once per part that uses them.
+  const GROUP = { Head: 1, ShoulderL: 2, UpperArmL: 2, LowerArmL: 2, FistL: 2, ShoulderR: 3, UpperArmR: 3, LowerArmR: 3, FistR: 3, UpperLegL: 4, LowerLegL: 4, FootL: 4, UpperLegR: 5, LowerLegR: 5, FootR: 5 };
+  const verts = []; let V = 0; const idx = [], col = [], tint = [], part = [], group = [], tris = [];
+  for (const m of meshes) {
+    const g = m.geometry, n = g.attributes.position.count, ov = (opts.colors || {})[m.material.name], c = (ov ? new THREE.Color(ov) : m.material.color.clone()).convertLinearToSRGB();
+    const tintable = opts.tint.includes(m.material.name) ? 1 : 0, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    const vg = new Array(n);
+    for (let i = 0; i < n; i++) { let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } } vg[i] = GROUP[m.skeleton.bones[best].name] || 0; }
+    const ix = g.index ? g.index.array : [...Array(n).keys()];
+    const map = new Map();
+    for (let t = 0; t < ix.length; t += 3) {
+      const a = vg[ix[t]], b = vg[ix[t + 1]], d = vg[ix[t + 2]], grp = (a === b || a === d) ? a : (b === d ? b : 0);
+      const tri = [];
+      for (let k = 0; k < 3; k++) {
+        const key = ix[t + k] * 8 + grp; let ni = map.get(key);
+        if (ni === undefined) { ni = V++; map.set(key, ni); verts.push({ m, i: ix[t + k] }); col.push(c.r * 255 | 0, c.g * 255 | 0, c.b * 255 | 0); tint.push(tintable); part.push(0); group.push(grp); }
+        idx.push(ni); tri.push(ni);
+      }
+      tris.push({ v: tri, grp });
+    }
+  }
+  const srcVerts = [{ list: verts }];
+  const guns = opts.guns ? gunParts() : [];
+  const gunBase = V;
+  for (const gp of guns) {
+    const n = gp.geo.attributes.position.count; const c = gp.color.clone();
+    for (let i = 0; i < n; i++) { col.push(c.r * 255 | 0, c.g * 255 | 0, c.b * 255 | 0); tint.push(0); part.push(gp.part); group.push(0); idx.push(V + i); }
+    gp.base = V; V += n;
+  }
+  // normalisation from bind pose (height -> 1, feet at 0, centred), facing -Z
+  const box = new THREE.Box3(); const v = new THREE.Vector3();
+  for (const e of verts) { e.m.getVertexPosition(e.i, v); v.applyMatrix4(e.m.matrixWorld); box.expandByPoint(v); }
+  const h = box.max.y - box.min.y, cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+  // limbs (zombie): the source model's shins and forearms are bare bone sticks with a tiny foot block, which read as
+  // pogo sticks from the game camera. Thicken the bone sticks into rotted flesh and add real feet with toes.
+  const thick = new Map(), feet = [], hidden = new Map();
+  if (opts.limbs) {
+    const flesh = new THREE.Color(opts.limbs.flesh).convertLinearToSRGB();
+    for (const m of meshes) {
+      if (m.material.name !== 'Bones') continue;
+      const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      verts.forEach((e, vi) => {
+        if (e.m !== m) return; let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(e.i, k); if (w > bw) { bw = w; best = si.getComponent(e.i, k); } }
+        const ax = AXES[m.skeleton.bones[best].name]; if (!ax) return;
+        thick.set(vi, ax); col[vi * 3] = flesh.r * 255 | 0; col[vi * 3 + 1] = flesh.g * 255 | 0; col[vi * 3 + 2] = flesh.b * 255 | 0;
+      });
+    }
+    // a bare foot: tapered sole block plus five toes, built in bind pose around the foot bone and moved rigidly with it
+    const skin = new THREE.Color(opts.limbs.skin).convertLinearToSRGB(), nail = new THREE.Color(opts.limbs.nail).convertLinearToSRGB(), nail8 = nail;
+    for (const [bn, side] of [['FootL', 1], ['FootR', -1]]) {
+      const bp = new THREE.Vector3(); bones[bn].getWorldPosition(bp);
+      const parts = [], S = h * opts.limbs.footScale; // sizes below are fractions of the character's height
+      const add = (geo, c, x, y, z) => { geo = geo.toNonIndexed(); geo.translate(x, y, z); geo.scale(S, S, S); parts.push({ geo, c }); };
+      const sole = new THREE.BoxGeometry(.046, .028, .074); const sp = sole.attributes.position;
+      for (let i = 0; i < sp.count; i++) if (sp.getZ(i) > 0 && sp.getY(i) > 0) sp.setY(i, sp.getY(i) - .014); // slope the top down toward the toes
+      add(sole, skin, 0, .014, .012);
+      const toes = [[.0115, .013, .016], [.0085, .011, .014], [.008, .010, .013], [.0075, .009, .012], [.007, .008, .011]]; // big toe first
+      let tx = -side * .019;
+      for (const [w, th, len] of toes) {
+        tx += side * w / 2;
+        add(new THREE.BoxGeometry(w * .9, th, len), skin, tx, th / 2, .049 + len / 2 - .002);
+        add(new THREE.BoxGeometry(w * .62, .002, len * .38), nail, tx, th + .001, .049 + len - .004);
+        tx += side * w / 2 + side * .0008;
+      }
+      const inv = bones[bn].matrixWorld.clone().invert(), base = V;
+      const geo = { pos: [], base, bone: bn, inv };
+      for (const p of parts) { const pa = p.geo.attributes.position;
+        for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i); geo.pos.push(v.x + bp.x, v.y + box.min.y, v.z + bp.z); col.push(p.c.r * 255 | 0, p.c.g * 255 | 0, p.c.b * 255 | 0); tint.push(0); part.push(0); group.push(side > 0 ? 4 : 5); idx.push(V++); } }
+      feet.push(geo);
+    }
+    // hands: the source fists are big mittens. Hide them and build an open, clawing hand with a palm, four two-joint
+    // fingers and a thumb, laid out along the forearm and moved rigidly with the fist bone.
+    for (const [bn, arm] of [['FistL', 'LowerArmL'], ['FistR', 'LowerArmR']]) {
+      for (const m of meshes) { const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+        verts.forEach((e, vi) => { if (e.m !== m) return; let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(e.i, k); if (w > bw) { bw = w; best = si.getComponent(e.i, k); } } if (m.skeleton.bones[best].name === bn) hidden.set(vi, bn); }); }
+      const fp = bones[bn].getWorldPosition(new THREE.Vector3()), ap = bones[arm].getWorldPosition(new THREE.Vector3());
+      const fwd = fp.clone().sub(ap).normalize(), side = new THREE.Vector3().crossVectors(fwd, V3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(side, fwd).normalize();
+      const inward = Math.sign(-fp.x) || 1, sx = side.x >= 0 ? inward : -inward; // +x in hand space points toward the body (thumb side)
+      const basis = new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(sx), up, fwd).setPosition(fp);
+      const S = h * opts.limbs.handScale, parts = [];
+      const seg = (len, r0, r1, m) => { const g = new THREE.CylinderGeometry(r1, r0, len, 6).translate(0, len / 2, 0).rotateX(Math.PI / 2).toNonIndexed(); g.applyMatrix4(m); return g; };
+      const flip = basis.determinant() < 0;
+      const put = (g, c) => { g.scale(S, S, S); g.applyMatrix4(basis); if (flip) { const pa = g.attributes.position; for (let i = 0; i < pa.count; i += 3) { const x = pa.getX(i + 1), y = pa.getY(i + 1), z = pa.getZ(i + 1); pa.setXYZ(i + 1, pa.getX(i + 2), pa.getY(i + 2), pa.getZ(i + 2)); pa.setXYZ(i + 2, x, y, z); } } parts.push({ g, c }); };
+      // palm: a flattened, slightly tapered block from the wrist forward
+      const palm = new THREE.BoxGeometry(.05, .02, .05).toNonIndexed(); const pp = palm.attributes.position;
+      for (let i = 0; i < pp.count; i++) { if (pp.getZ(i) > 0) pp.setX(i, pp.getX(i) * 1.12); }
+      palm.translate(0, 0, .02); put(palm, skin);
+      put(new THREE.CylinderGeometry(.016, .019, .03, 7).rotateX(Math.PI / 2).translate(0, 0, -.01).toNonIndexed(), skin); // wrist
+      const M = new THREE.Matrix4(), R = new THREE.Matrix4(), T = new THREE.Matrix4();
+      const finger = (x, len, r, splay, curl) => { // two segments: knuckle out, then a bent claw tip with a dark nail
+        const base = new THREE.Matrix4().makeTranslation(x, 0, .044).multiply(R.makeRotationY(splay)).multiply(T.makeRotationX(curl * .4));
+        put(seg(len * .55, r, r * .9, base), skin);
+        const tip = base.clone().multiply(M.makeTranslation(0, 0, len * .55)).multiply(R.makeRotationX(curl));
+        put(seg(len * .45, r * .9, r * .55, tip), skin);
+        const nail = new THREE.BoxGeometry(r * 1.3, r * .5, len * .22).translate(0, r * .55, len * .36).toNonIndexed(); nail.applyMatrix4(tip); put(nail, nail8);
+      };
+      finger(.017, .046, .0075, .10, .55); finger(.006, .052, .0078, .03, .5); finger(-.005, .05, .0075, -.04, .55); finger(-.016, .04, .0065, -.12, .65);
+      // thumb from the inner side of the palm, angled forward and down
+      const tb = new THREE.Matrix4().makeTranslation(.026, -.004, .012).multiply(R.makeRotationY(.75)).multiply(T.makeRotationX(.35));
+      put(seg(.026, .009, .008, tb), skin);
+      const tt = tb.clone().multiply(M.makeTranslation(0, 0, .026)).multiply(R.makeRotationY(-.4)).multiply(T.makeRotationX(.4));
+      put(seg(.022, .008, .005, tt), skin);
+      const inv = bones[bn].matrixWorld.clone().invert(), geo = { pos: [], base: V, bone: bn, inv };
+      for (const p of parts) { const pa = p.g.attributes.position;
+        for (let i = 0; i < pa.count; i++) { geo.pos.push(pa.getX(i), pa.getY(i), pa.getZ(i)); col.push(p.c.r * 255 | 0, p.c.g * 255 | 0, p.c.b * 255 | 0); tint.push(0); part.push(0); group.push(bn === 'FistL' ? 2 : 3); idx.push(V++); } }
+      feet.push(geo);
+    }
+  }
+  const norm = new THREE.Matrix4().makeRotationY(Math.PI).multiply(new THREE.Matrix4().makeScale(1 / h, 1 / h, 1 / h)).multiply(new THREE.Matrix4().makeTranslation(-cx, -box.min.y, -cz));
+  // region recolour (e.g. one 'Skin' material that covers face, gloves and boots)
+  if (opts.region) verts.forEach((e, vi) => {
+    const rule = opts.region[e.m.material.name]; if (!rule) return;
+    e.m.getVertexPosition(e.i, v); v.applyMatrix4(e.m.matrixWorld).applyMatrix4(norm);
+    if (v.y < rule.below) { const c = new THREE.Color(rule.color).convertLinearToSRGB(); const k = vi * 3; col[k] = c.r * 255 | 0; col[k + 1] = c.g * 255 | 0; col[k + 2] = c.b * 255 | 0; }
+  });
+  // body-part chunks ("gibs") in bind pose, each centred on its own middle, for dismemberment
+  const gibs = [];
+  if (opts.gibs) for (let g = 0; g <= 5; g++) {
+    const pos = [], c8 = [], t8 = [], ctr = new THREE.Vector3(); let n = 0;
+    for (const t of tris) if (t.grp === g && !t.v.some(vi => hidden.has(vi))) for (const vi of t.v) { const e = verts[vi]; e.m.getVertexPosition(e.i, v); v.applyMatrix4(e.m.matrixWorld).applyMatrix4(norm); pos.push(v.x, v.y, v.z); ctr.add(v); n++; c8.push(col[vi * 3], col[vi * 3 + 1], col[vi * 3 + 2]); t8.push(tint[vi]); }
+    ctr.divideScalar(Math.max(1, n));
+    for (let k = 0; k < pos.length; k += 3) { pos[k] -= ctr.x; pos[k + 1] -= ctr.y; pos[k + 2] -= ctr.z; }
+    gibs.push({ g, center: [ctr.x, ctr.y, ctr.z].map(x => +x.toFixed(4)), pos: b64(new Uint8Array(new Float32Array(pos).buffer)), col: b64(new Uint8Array(c8)), tint: b64(new Uint8Array(t8)), count: n });
+  }
+  // clips
+  const mixer = new THREE.AnimationMixer(root);
+  const rows = Math.ceil(V / W);
+  const clips = {}; let frameTotal = 0;
+  for (const [name, as, loop] of clipSpec) {
+    const clip = gltf.animations.find(a => a.name === name); const frames = Math.max(2, Math.round(clip.duration * FPS) + (loop ? 0 : 1));
+    clips[as] = { start: frameTotal, frames, dur: clip.duration, loop }; frameTotal += frames;
+  }
+  const data = new Uint16Array(W * rows * frameTotal * 4);
+  const hand = new THREE.Vector3(), handL = new THREE.Vector3(), q = new THREE.Quaternion(), gm = new THREE.Matrix4();
+  for (const [name, as, loop] of clipSpec) {
+    const clip = gltf.animations.find(a => a.name === name), info = clips[as];
+    mixer.stopAllAction(); const act = mixer.clipAction(clip); act.reset(); act.setLoop(THREE.LoopRepeat); act.play();
+    for (let f = 0; f < info.frames; f++) {
+      const t = loop ? f / info.frames * clip.duration : Math.min(clip.duration - 1e-4, f / (info.frames - 1) * clip.duration);
+      mixer.setTime(t); root.updateMatrixWorld(true);
+      const fbase = (info.start + f) * rows * W;
+      const put = (vi, p) => { const o = (fbase + vi) * 4; data[o] = THREE.DataUtils.toHalfFloat(p.x); data[o + 1] = THREE.DataUtils.toHalfFloat(p.y); data[o + 2] = THREE.DataUtils.toHalfFloat(p.z); data[o + 3] = 15360; };
+      for (const m of meshes) m.skeleton.update();
+      const ends = {}; if (thick.size) for (const [a, b] of Object.values(AXES)) { ends[a] = bones[a].getWorldPosition(new THREE.Vector3()); ends[b] = bones[b].getWorldPosition(new THREE.Vector3()); }
+      verts.forEach((e, vi) => {
+        e.m.getVertexPosition(e.i, v); v.applyMatrix4(e.m.matrixWorld);
+        const ax = thick.get(vi);
+        if (ax) { // push the vertex out from the limb's axis
+          const a = ends[ax[0]], b = ends[ax[1]], ab = _d.subVectors(b, a), t = THREE.MathUtils.clamp(_r.subVectors(v, a).dot(ab) / ab.lengthSq(), 0, 1);
+          const c = _c.copy(a).addScaledVector(ab, t), r = _r.subVectors(v, c), len = r.length();
+          if (len > 1e-6) v.copy(c).addScaledVector(r, Math.min(len * ax[2], ax[3] * h) / len);
+        }
+        const hb = hidden.get(vi); if (hb) bones[hb].getWorldPosition(v); // the old mitten collapses to a point inside the new hand
+        v.applyMatrix4(norm); put(vi, v);
+      });
+      for (const ft of feet) { gm.multiplyMatrices(bones[ft.bone].matrixWorld, ft.inv); for (let i = 0; i < ft.pos.length / 3; i++) { v.fromArray(ft.pos, i * 3).applyMatrix4(gm).applyMatrix4(norm); put(ft.base + i, v); } }
+      if (guns.length) {
+        // grip at the right fist, pointing along the character's forward axis, tilted down a touch
+        bones['FistR'].getWorldPosition(hand).applyMatrix4(norm); bones['FistL'].getWorldPosition(handL).applyMatrix4(norm);
+        const mid = hand.clone().lerp(handL, .5);
+        const carry = as.startsWith('run') || as.startsWith('walk') || as === 'idle';
+        const pos = carry ? mid.add(V3(0.0, .02, .02)) : hand;
+        gm.compose(pos, q.setFromEuler(new THREE.Euler(carry ? -.05 : 0, 0, 0)), V3(1 / 1.0, 1, 1).multiplyScalar(opts.gunScale));
+        for (const gp of guns) { const pa = gp.geo.attributes.position; for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(gm); put(gp.base + i, v); } }
+      }
+    }
+  }
+  return { meta: { V, W, rows, fps: FPS, frames: frameTotal, indexCount: idx.length, clips, gunBase },
+    idx: new Uint32Array(idx), col: new Uint8Array(col), tint: new Uint8Array(tint), part: new Uint8Array(part), group: new Uint8Array(group), vat: data, gibs };
+}
+function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+window.runBake = async () => {
+  const out = {};
+  const S = await bake('models/Soldier_Male.glb', [['Run_Carry', 'run', true], ['Walk_Carry', 'walk', true], ['Death', 'death', false], ['Victory', 'victory', true]], { tint: ['Main'], guns: true, gunScale: 1.0, colors: { Skin: '#d49a70', Black: '#2b2d30', DarkGreen: '#4d5a32', Helmet: '#56653a' }, region: { Skin: { below: .6, color: '#2f3134' } } });
+  const Z = await bake('models/Zombie_Male.glb', [['Walk_Carry', 'walk', true], ['Run_Carry', 'run', true], ['Punch', 'punch', true], ['Death', 'death', false], ['RecieveHit', 'hit', false]], { tint: ['Clothes'], guns: false, gibs: true, colors: { Skin: '#86a86a', Face: '#2a1414', DarkClothes: '#2f2a38' }, limbs: { flesh: '#6f8a58', skin: '#86a86a', nail: '#3a3020', footScale: 1.5, handScale: 1.5 } });
+  for (const [k, r] of Object.entries({ soldier: S, zombie: Z })) {
+    // pack: idx(u32) | col(u8*3) | tint(u8) | part(u8) | group(u8) | pad to 4 | vat(u16)
+    const parts = [new Uint8Array(r.idx.buffer), r.col, r.tint, r.part, r.group];
+    let len = parts.reduce((a, p) => a + p.length, 0); const pad = (4 - len % 4) % 4; len += pad;
+    const buf = new Uint8Array(len + r.vat.byteLength); let o = 0;
+    const offs = {}; ['idx', 'col', 'tint', 'part', 'group'].forEach((n, i) => { offs[n] = o; buf.set(parts[i], o); o += parts[i].length; }); o += pad; offs.vat = o; buf.set(new Uint8Array(r.vat.buffer), o);
+    out[k] = { meta: Object.assign(r.meta, { offs }), b64: b64(buf), gibs: r.gibs };
+  }
+  return out;
+};
+window.ready = true;
+</script>

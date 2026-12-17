@@ -1,0 +1,8 @@
+{
+  "mirror": "https://raw.githubusercontent.com/tilakpatell/tilakverse-assets/main/",
+  "packs": {
+    "quaternius/downtown-city-megakit/Exports/glTF (Godot)/": ["Building_Medium_2_001", "Building_Small_1", "Prop_Bollard", "Prop_Planter_Single"],
+    "quaternius/stylized-nature-megakit/glTF/": ["Pine_1", "Pine_2", "CommonTree_1", "CommonTree_2", "Birch_1", "DeadTree_1", "DeadTree_2", "TwistedTree_1", "Bush_Common", "Bush_Large", "Rock_Big_1", "Rock_Medium_1", "Rock_Medium_2", "Fern_1", "Grass_Common_Tall"],
+    "quaternius/street-pack/OBJ/": ["Streetlight_Single", "TrafficLight", "Sign_Stop"]
+  }
+}
