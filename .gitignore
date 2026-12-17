@@ -15,6 +15,7 @@
 .idea/
 .vscode/
 *.csproj
+!tools/DeadTideCheck/DeadTideCheck.csproj
 *.unityproj
 *.sln
 *.suo
